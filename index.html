@@ -28,11 +28,23 @@ main{padding-bottom:calc(70px + env(safe-area-inset-bottom,0px))}
 .stock-result-copy{flex:1;min-width:0;font-size:16px;font-weight:700;line-height:1.35}
 .stock-result-copy small{display:block;font-size:13px;font-weight:600;margin-top:3px}
 #labelStatus{font-size:15px;font-weight:650;overflow-wrap:anywhere}
-</style></head><body><header><div><h1>Pièces Stock</h1><small>Gestion des pièces détachées</small></div><button id="headScan" class="primary">▣ Scanner</button></header><main><p style="background:#fff3d8;color:#704600;padding:10px 12px;border-radius:8px;font-size:14px">Démonstration publique — utilisez uniquement des données fictives. Stock local à cet appareil, non partagé.</p><div id="storagewarning" class="storagewarning" hidden>Le stockage local est indisponible. Les données ne seront pas conservées après fermeture. Exportez une sauvegarde.</div><div class="stats"><div class="stat"><strong id="kParts">0</strong><small>Références</small></div><div class="stat"><strong id="kUnits">0</strong><small>Pièces en stock</small></div><div class="stat alert"><strong id="kLow">0</strong><small>À commander</small></div></div><nav class="tabs"><button class="active" data-tab="stock">Stock</button><button data-tab="history">Historique</button><button data-tab="settings">Sauvegardes</button></nav><section id="stock"><div class="toolbar"><input class="search" id="search" type="search" placeholder="Référence, pièce, marque, modèle…" aria-label="Rechercher une pièce"><select class="filter" id="filter" aria-label="Filtrer le stock"><option value="all">Toutes les pièces</option><option value="low">À commander</option><option value="out">Stock épuisé</option></select><button class="primary" id="add">+ Nouvelle pièce</button></div><div id="orderTools" class="toolbar" hidden><button id="orderExport" class="outline">Exporter les pièces à commander (CSV)</button></div><div id="parts" class="panel"></div><p class="backupnotice">Stock conservé dans ce navigateur uniquement. Pensez à exporter vos sauvegardes.</p></section><section id="history" hidden><div class="toolbar"><input class="search" id="histSearch" type="search" placeholder="Rechercher dans les mouvements…" aria-label="Recherche historique"><button id="exportHistory">Exporter CSV</button></div><div id="movements" class="panel"></div></section><section id="settings" hidden><div class="panel tools"><h3>Sauvegarde des données</h3><p class="note">Le fichier JSON contient toutes les pièces, leurs photos et tous les mouvements. Conservez-le dans un dossier sûr. La restauration remplace les données présentes sur cet appareil.</p><button class="primary" id="backup">Télécharger la sauvegarde</button><button id="restoreBtn">Restaurer une sauvegarde</button><input id="restoreFile" type="file" accept=".json,application/json" hidden><hr><h3>Export vers Excel</h3><button id="exportStock">Exporter le stock (CSV)</button><button id="exportHistory2">Exporter l'historique (CSV)</button><hr><h3>Utilisation sur téléphone</h3><p class="note">Ouvrez l'application sur un site HTTPS pour utiliser la caméra. Dans Safari sur iPhone : Partager, puis Sur l'écran d'accueil. Les données ne sont pas synchronisées entre appareils. Pour changer d'appareil, transférez une sauvegarde JSON puis restaurez-la.</p><hr><h3>Informations</h3><p class="note">Version 1.2.3 — sans compte, sans abonnement. Le scanner utilise, selon le navigateur, une API intégrée ou la bibliothèque html5-qrcode (chargée depuis jsDelivr si nécessaire, connexion requise). Les codes sont décodés sur l'appareil.</p></div></section></main>
+
+/* Import facultatif */
+#importDialog{width:min(720px,calc(100% - 24px))}
+.import-summary{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px;background:#f2f7f6;font-weight:650}
+.import-errors{margin:10px 0;color:#a13028;font-size:13px;overflow-wrap:anywhere;white-space:pre-wrap}
+.import-map{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.import-map select{font-size:14px;width:100%}
+.import-table-wrap{overflow:auto;max-height:300px;border:1px solid var(--line);border-radius:8px}
+.import-table{border-collapse:collapse;min-width:100%;font-size:13px}
+.import-table th,.import-table td{padding:9px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}
+.import-table th{background:#e6eeee;position:sticky;top:0}
+@media(max-width:600px){.import-map{grid-template-columns:1fr}}
+</style></head><body><header><div><h1>Pièces Stock</h1><small>Gestion des pièces détachées · v1.3</small></div><button id="headScan" class="primary">▣ Scanner</button></header><main><p style="background:#fff3d8;color:#704600;padding:10px 12px;border-radius:8px;font-size:14px">Démonstration publique — utilisez uniquement des données fictives. Stock local à cet appareil, non partagé.</p><div id="storagewarning" class="storagewarning" hidden>Le stockage local est indisponible. Les données ne seront pas conservées après fermeture. Exportez une sauvegarde.</div><div class="stats"><div class="stat"><strong id="kParts">0</strong><small>Références</small></div><div class="stat"><strong id="kUnits">0</strong><small>Pièces en stock</small></div><div class="stat alert"><strong id="kLow">0</strong><small>À commander</small></div></div><nav class="tabs"><button class="active" data-tab="stock">Stock</button><button data-tab="history">Historique</button><button data-tab="settings">Sauvegardes</button></nav><section id="stock"><div class="toolbar"><input class="search" id="search" type="search" placeholder="Référence, pièce, marque, modèle…" aria-label="Rechercher une pièce"><select class="filter" id="filter" aria-label="Filtrer le stock"><option value="all">Toutes les pièces</option><option value="low">À commander</option><option value="out">Stock épuisé</option></select><button class="primary" id="add">+ Nouvelle pièce</button></div><div id="orderTools" class="toolbar" hidden><button id="orderExport" class="outline">Exporter les pièces à commander (CSV)</button></div><div id="parts" class="panel"></div><p class="backupnotice">Stock conservé dans ce navigateur uniquement. Pensez à exporter vos sauvegardes.</p></section><section id="history" hidden><div class="toolbar"><input class="search" id="histSearch" type="search" placeholder="Rechercher dans les mouvements…" aria-label="Recherche historique"><button id="exportHistory">Exporter CSV</button></div><div id="movements" class="panel"></div></section><section id="settings" hidden><div class="panel tools"><h3>Sauvegarde des données</h3><p class="note">Le fichier JSON contient toutes les pièces, leurs photos et tous les mouvements. Conservez-le dans un dossier sûr. La restauration remplace les données présentes sur cet appareil.</p><button class="primary" id="backup">Télécharger la sauvegarde</button><button id="restoreBtn">Restaurer une sauvegarde</button><input id="restoreFile" type="file" accept=".json,application/json" hidden><hr><h3>Export vers Excel</h3><button id="exportStock">Exporter le stock (CSV)</button><button id="exportHistory2">Exporter l'historique (CSV)</button><hr><h3>Import du stock depuis Excel</h3><p class="note">Ajoutez des références à partir d'un fichier Excel (.xlsx) ou CSV. Aucune fiche existante ne sera remplacée.</p><button class="primary" id="openImport">Importer Excel / CSV</button><button id="templateStock">Télécharger le modèle CSV vierge</button><hr><h3>Utilisation sur téléphone</h3><p class="note">Ouvrez l'application sur un site HTTPS pour utiliser la caméra. Dans Safari sur iPhone : Partager, puis Sur l'écran d'accueil. Les données ne sont pas synchronisées entre appareils. Pour changer d'appareil, transférez une sauvegarde JSON puis restaurez-la.</p><hr><h3>Informations</h3><p class="note">Version 1.3 — sans compte, sans abonnement. Le scanner utilise, selon le navigateur, une API intégrée ou la bibliothèque html5-qrcode (chargée depuis jsDelivr si nécessaire, connexion requise). Les codes sont décodés sur l'appareil.</p></div></section></main>
 <dialog id="partDialog"><form id="partForm"><div class="modalhead"><h2 id="partTitle">Nouvelle pièce</h2><button type="button" class="outline" data-close="partDialog">✕</button></div><div class="modalbody"><div class="fieldgrid"><div><label for="ref">Référence *</label><input id="ref" required maxlength="100"></div><div><label for="barcode">Code-barres / QR</label><div class="inline"><input id="barcode" maxlength="500"><button type="button" id="partScan">▣</button></div></div><div class="full"><label for="name">Désignation *</label><input id="name" required maxlength="200" placeholder="Ex. Bougie d'allumage"></div><div><label for="brand">Marque</label><input id="brand" maxlength="100"></div><div><label for="model">Modèle(s) compatible(s)</label><input id="model" maxlength="250"></div><div><label for="category">Catégorie</label><input id="category" list="categories" maxlength="100"><datalist id="categories"><option>Allumage</option><option>Électronique</option><option>Joints</option><option>Ventilation</option><option>Vitre</option><option>Autre</option></datalist></div><div><label for="location">Emplacement</label><input id="location" maxlength="100" placeholder="Ex. Étagère B2"></div><div><label for="supplier">Fournisseur</label><input id="supplier" maxlength="150"></div><div><label for="purchase">Prix d'achat HTVA (€)</label><input id="purchase" type="number" min="0" step="0.01" inputmode="decimal"></div><div id="initialWrap"><label for="initial">Stock initial</label><input id="initial" type="number" min="0" max="1000000000" step="1" inputmode="numeric" value="0"></div><div><label for="min">Seuil de réapprovisionnement</label><input id="min" type="number" min="0" max="1000000000" step="1" inputmode="numeric" value="1"></div><div class="full"><label>Photo de la pièce (facultative)</label><div class="photo-box"><img id="partPhotoPreview" class="photo-preview" alt="Photo de la pièce" hidden><div class="photo-actions"><button type="button" id="takePartPhoto">Prendre une photo</button><button type="button" id="choosePartPhoto" class="outline">Choisir une photo</button><button type="button" id="removePartPhoto" class="danger" hidden>Retirer</button></div><input id="partPhotoCamera" type="file" accept="image/*" capture="environment" hidden><input id="partPhotoFile" type="file" accept="image/*" hidden><p class="note" id="photoStatus" role="status">Une photo compressée sera conservée sur cet appareil.</p></div></div><div class="full"><label for="notes">Notes</label><textarea id="notes" maxlength="1000"></textarea></div></div><div class="error" id="partError"></div></div><div class="modalfoot"><button type="button" class="danger" id="deletePart" hidden>Supprimer</button><button type="button" data-close="partDialog">Annuler</button><button type="submit" class="primary" id="savePart">Enregistrer</button></div></form></dialog>
 <dialog id="movementDialog"><form id="movementForm"><div class="modalhead"><h2 id="movementTitle">Mouvement</h2><button type="button" class="outline" data-close="movementDialog">✕</button></div><div class="modalbody"><p id="movementPart" style="font-weight:700;margin:0 0 12px"></p><div class="fieldgrid"><div><label for="moveQty">Quantité *</label><input id="moveQty" type="number" min="1" max="1000000000" step="1" inputmode="numeric" value="1" required></div><div><label for="moveDate">Date *</label><input id="moveDate" type="date" required></div><div class="full"><label for="moveWho">Client, fournisseur ou intervention</label><input id="moveWho" maxlength="250" placeholder="Facultatif"></div><div class="full"><label for="moveNote">Commentaire / motif</label><textarea id="moveNote" maxlength="1000"></textarea></div></div><div class="error" id="movementError"></div></div><div class="modalfoot"><button type="button" data-close="movementDialog">Annuler</button><button class="primary" type="submit">Valider</button></div></form></dialog>
 <dialog id="scanDialog"><div class="modalhead"><h2>Scanner une référence</h2><button type="button" class="outline" id="scanClose">✕</button></div><div class="modalbody"><p class="note" style="margin-top:0">Cadrez le code-barres ou le QR code. Vous pouvez aussi saisir le code à la main.</p><div id="reader"></div><div class="scanbuttons"><button class="primary" id="cameraBtn">Activer la caméra</button><button id="photoBtn">Lire une photo</button><input id="photoFile" type="file" accept="image/*" hidden></div><label for="manualCode">Code / référence</label><div class="inline"><input id="manualCode" autocomplete="off" placeholder="Saisir ou coller le code"><button id="manualSubmit" class="dark">OK</button></div><div id="scanError" class="error" role="status" aria-live="polite"></div><div id="unknownScan" class="photo-box" hidden><strong>Code non reconnu dans le stock</strong><p id="unknownValue" style="overflow-wrap:anywhere;font-weight:700"></p><p class="note">Vérifiez le code sur l’étiquette avant de créer une fiche. Si la pièce existe déjà, recommencez le scan ou saisissez sa référence manuellement.</p><div class="photo-actions"><button type="button" class="primary" id="retryScan">Rescanner</button><button type="button" class="outline" id="createUnknown">Créer une nouvelle pièce</button></div></div></div></dialog>
-<dialog id="foundDialog"><div class="modalhead"><h2 id="foundTitle">Pièce trouvée</h2><button type="button" data-close="foundDialog">✕</button></div><div class="modalbody"><div id="foundName" style="font-weight:750;font-size:19px"></div><div class="sub" id="foundDetails"></div><div id="foundStock" class="stock-result" role="status" aria-live="polite"></div><img id="foundPhoto" class="photo-preview" alt="Photo de la pièce" hidden></div><div class="modalfoot"><button id="foundEdit">Fiche</button><button id="foundIn" class="primary">+ Entrée</button><button id="foundOut" class="dark">− Sortie</button></div></dialog><dialog id="labelDialog"><div class="modalhead"><h2>Étiquette QR</h2><button type="button" class="outline" data-close="labelDialog" aria-label="Fermer">✕</button></div><div class="modalbody"><div id="labelStock" class="stock-result" role="status" aria-live="polite" hidden></div><p class="note">Étiquette 60 × 40 mm. Le QR identifie la pièce dans ce stock, même si sa référence change. Il ne contient ni prix ni quantité.</p><canvas id="labelCanvas" width="900" height="600" class="labelcanvas" aria-label="Aperçu de l’étiquette" hidden></canvas><div id="labelStatus" role="status" aria-live="polite" class="note"></div><p class="note">Imprimez à taille réelle ou téléchargez l’image PNG. Sur un seul téléphone, une capture de l’étiquette peut aussi être lue avec Scanner → Lire une photo.</p></div><div class="modalfoot"><button type="button" id="labelTest" class="outline" disabled>Tester le QR</button><button type="button" id="labelDownload" disabled>Télécharger PNG</button><button type="button" id="labelPrintBtn" class="primary" disabled>Imprimer</button></div></dialog><div id="labelPrint" hidden><img id="labelPrintImg" alt="Étiquette QR"></div><div class="toast" id="toast" role="status" hidden></div>
+<dialog id="foundDialog"><div class="modalhead"><h2 id="foundTitle">Pièce trouvée</h2><button type="button" data-close="foundDialog">✕</button></div><div class="modalbody"><div id="foundName" style="font-weight:750;font-size:19px"></div><div class="sub" id="foundDetails"></div><div id="foundStock" class="stock-result" role="status" aria-live="polite"></div><img id="foundPhoto" class="photo-preview" alt="Photo de la pièce" hidden></div><div class="modalfoot"><button id="foundEdit">Fiche</button><button id="foundIn" class="primary">+ Entrée</button><button id="foundOut" class="dark">− Sortie</button></div></dialog><dialog id="labelDialog"><div class="modalhead"><h2>Étiquette QR</h2><button type="button" class="outline" data-close="labelDialog" aria-label="Fermer">✕</button></div><div class="modalbody"><div id="labelStock" class="stock-result" role="status" aria-live="polite" hidden></div><p class="note">Étiquette 60 × 40 mm. Le QR identifie la pièce dans ce stock, même si sa référence change. Il ne contient ni prix ni quantité.</p><canvas id="labelCanvas" width="900" height="600" class="labelcanvas" aria-label="Aperçu de l’étiquette" hidden></canvas><div id="labelStatus" role="status" aria-live="polite" class="note"></div><p class="note">Imprimez à taille réelle ou téléchargez l’image PNG. Sur un seul téléphone, une capture de l’étiquette peut aussi être lue avec Scanner → Lire une photo.</p></div><div class="modalfoot"><button type="button" id="labelTest" class="outline" disabled>Tester le QR</button><button type="button" id="labelDownload" disabled>Télécharger PNG</button><button type="button" id="labelPrintBtn" class="primary" disabled>Imprimer</button></div></dialog><dialog id="importDialog"><div class="modalhead"><h2>Importer des pièces</h2><button type="button" class="outline" data-close="importDialog" aria-label="Fermer">✕</button></div><div class="modalbody"><p class="note">Import d’ajout uniquement. Les doublons bloquent l’import. Les données restent sur cet appareil.</p><div class="photo-actions"><button type="button" id="importChoose" class="primary">Choisir un fichier Excel / CSV</button><button type="button" id="importExample">Exemple fictif</button></div><input id="importFile" type="file" accept=".xlsx,.csv,.tsv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden><div id="importInfo" class="note" role="status" aria-live="polite"></div><div id="importSheetWrap" hidden><label for="importSheet">Feuille Excel</label><select id="importSheet"></select></div><div id="importConfig" hidden><h3>Associer les colonnes</h3><p class="note">Référence et désignation obligatoires. Sans quantité, le stock initial vaut 0 ; sans seuil, il vaut 1. Dans Excel, utilisez le format Texte pour les références et codes-barres afin de conserver les zéros initiaux.</p><div class="import-map" id="importMapping"></div><div class="import-summary" id="importSummary" role="status"></div><div id="importErrors" class="import-errors" role="status"></div><div id="importPreview" class="import-table-wrap"></div></div></div><div class="modalfoot"><button type="button" data-close="importDialog">Annuler</button><button type="button" class="primary" id="importConfirm" disabled>Confirmer l’import</button></div></dialog><div id="labelPrint" hidden><img id="labelPrintImg" alt="Étiquette QR"></div><div class="toast" id="toast" role="status" hidden></div>
 <script>
 'use strict';
 const $=id=>document.getElementById(id); const KEY='pieces-stock-v1'; const blank=()=>({version:1,parts:[],moves:[]}); let db=blank(), persistent=true, editing=null, moveId=null, direction=1, foundId=null, scanMode='lookup', scanning=false, scanSession=0, scanner=null, stream=null, animation=0, toastTimer, scannerLoading=null;
@@ -165,5 +177,138 @@ $('photoFile').onchange=async e=>{
  }catch(e){if(session!==scanSession)return;await stopScan();$('scanError').textContent='Code non lu. Essayez le PNG téléchargé depuis Étiquette QR ou recadrez la photo autour du vrai QR.'}
  finally{if(session===scanSession){$('photoBtn').disabled=false;$('cameraBtn').disabled=false}}
 };
+
+/* Import CSV / XLSX, aperçu et ajout atomique */
+const IMPORT_FIELDS=[
+ ['ref','Référence',['reference','ref','reference article','reference piece','code article','sku','article']],
+ ['name','Désignation',['designation','nom','nom piece','description','libelle','piece','produit']],
+ ['barcode','Code-barres',['code barres','codebarres','barcode','ean','ean13','gtin','qr','qr code','code barre']],
+ ['brand','Marque',['marque','fabricant','brand']],
+ ['model','Modèles compatibles',['modeles compatibles','modele compatible','modele','modeles','compatibilite','model']],
+ ['category','Catégorie',['categorie','category','famille','type']],
+ ['location','Emplacement',['emplacement','localisation','location','bac','etagere']],
+ ['supplier','Fournisseur',['fournisseur','supplier']],
+ ['purchase','Prix achat HTVA',['prix achat htva','prix d achat htva','prix achat','prix d achat','prix unitaire htva','cout','purchase','prix achat htva eur','prix d achat htva eur']],
+ ['stock','Stock initial',['stock initial','stock','quantite','qte','quantite initiale','quantite en stock','stock disponible']],
+ ['min','Seuil',['seuil','stock minimum','stock min','minimum','seuil de reapprovisionnement','seuil minimum']],
+ ['notes','Notes',['notes','note','commentaire','commentaires','remarques']]
+];
+const IMPORT_LIMITS={ref:100,name:200,barcode:500,brand:100,model:250,category:100,location:100,supplier:150,notes:1000};
+const MAX_IMPORT_ROWS=2000,MAX_IMPORT_COLS=100;
+let importRows=[],importHeaders=[],importLineOffset=1,importBook=null,importToken=0,excelLoading=null;
+const cleanHeader=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const strCell=v=>String(v??'').trim();
+function csvDelimiter(text){
+ let counts={';':0,',':0,'\t':0},quoted=false;
+ for(let i=0;i<text.length;i++){const c=text[i];if(c==='"'){if(quoted&&text[i+1]==='"'){i++;continue}quoted=!quoted;continue}if(!quoted){if(c==='\r'||c==='\n')break;if(Object.prototype.hasOwnProperty.call(counts,c))counts[c]++}}
+ return [';',',','\t'].sort((a,b)=>counts[b]-counts[a])[0];
+}
+function parseImportCSV(text){
+ text=text.replace(/^\uFEFF/,'').replace(/^(?:[ \t]*\r?\n)+/,'');
+ const sep=csvDelimiter(text),rows=[];let row=[],value='',quoted=false,closed=false;
+ const field=()=>{row.push(value);value='';closed=false;if(row.length>MAX_IMPORT_COLS)throw Error('Plus de 100 colonnes : simplifiez le fichier.')};
+ const line=()=>{field();rows.push(row);row=[];if(rows.length>MAX_IMPORT_ROWS+1)throw Error('Plus de 2 000 lignes : divisez le fichier.')};
+ for(let i=0;i<text.length;i++){
+  const c=text[i];if(quoted){if(c==='"'){if(text[i+1]==='"'){value+='"';i++}else{quoted=false;closed=true}}else value+=c;continue}
+  if(c===sep){field();continue}if(c==='\r'||c==='\n'){line();if(c==='\r'&&text[i+1]==='\n')i++;continue}
+  if(closed){if(c===' ')continue;throw Error('CSV mal formé : texte après un guillemet fermant.')}
+  if(c==='"'){if(value!=='')throw Error('CSV mal formé : guillemet inattendu.');quoted=true;continue}value+=c;
+ }
+ if(quoted)throw Error('CSV mal formé : guillemet non fermé.');
+ if(value!==''||row.length||closed)line();
+ return rows;
+}
+function decodeImportCSV(buffer){
+ const bytes=new Uint8Array(buffer);if(bytes[0]===255&&bytes[1]===254)return new TextDecoder('utf-16le').decode(bytes);if(bytes[0]===254&&bytes[1]===255)return new TextDecoder('utf-16be').decode(bytes);
+ try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch(e){return new TextDecoder('windows-1252').decode(bytes)}
+}
+function autoImportMap(headers){
+ const names=headers.map(cleanHeader),m={};
+ for(const [key,label,aliases] of IMPORT_FIELDS){const hits=names.map((n,i)=>aliases.includes(n)?i:-1).filter(i=>i>=0);m[key]=hits.length===1?hits[0]:-1}return m;
+}
+function importInteger(value,fallback,label){const t=strCell(value);if(!t)return fallback;if(!/^\d+$/.test(t))throw Error(label+' : nombre entier positif ou nul attendu.');const n=Number(t);if(!Number.isSafeInteger(n)||n>1000000000)throw Error(label+' : quantité trop grande.');return n}
+function importPrice(value){const t=strCell(value);if(!t)return null;if(!/^\d+(?:[.,]\d{1,2})?$/.test(t))throw Error('Prix : nombre positif ou nul, maximum 2 décimales.');const n=Number(t.replace(',','.'));if(!Number.isFinite(n))throw Error('Prix invalide.');return n}
+function planImport(rows,map,parts,lineOffset=1){
+ const errors=[],ready=[],used=new Set();
+ if(!(map.ref>=0)||!(map.name>=0))return {ready,errors:['Associez les colonnes Référence et Désignation.'],count:0};
+ const mapped=Object.values(map).filter(n=>n>=0);if(new Set(mapped).size!==mapped.length)return {ready,errors:['Une colonne ne peut pas être associée à plusieurs champs.'],count:0};
+ for(const p of parts)for(const k of [norm(p.ref),norm(p.barcode)].filter(Boolean))used.add(k);
+ let count=0;
+ for(let i=0;i<rows.length;i++){
+  const row=rows[i];if(!row.some(v=>strCell(v)!==''))continue;count++;
+  try{
+   const get=k=>map[k]>=0?strCell(row[map[k]]):'';
+   const p={};for(const k of Object.keys(IMPORT_LIMITS)){p[k]=get(k);if(p[k].length>IMPORT_LIMITS[k])throw Error(k+' : texte trop long.')}
+   if(!p.ref||!p.name)throw Error('Référence et désignation obligatoires.');
+   for(const k of ['ref','barcode'])if(p[k]){const v=checkedCode(p[k]);if(v.error)throw Error('Code invalide : '+v.error);if(isInternalQR(p[k]))throw Error('Préfixe QR interne réservé.')}
+   p.stock=importInteger(get('stock'),0,'Stock');p.min=importInteger(get('min'),1,'Seuil');p.purchase=importPrice(get('purchase'));
+   const keys=[...new Set([norm(p.ref),norm(p.barcode)].filter(Boolean))];if(keys.some(k=>used.has(k)))throw Error('Référence ou code-barres déjà présent dans le stock ou le fichier : '+p.ref);
+   for(const k of keys)used.add(k);ready.push(p);
+  }catch(e){errors.push('Ligne '+(i+lineOffset+1)+' : '+e.message)}
+ }
+ if(!count)errors.push('Aucune pièce à importer.');
+ return {ready,errors,count};
+}
+function loadExcelImport(){
+ if(window.XLSX)return Promise.resolve();
+ if(!excelLoading)excelLoading=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';let timer;const fail=()=>{clearTimeout(timer);script.remove();excelLoading=null;reject(Error('Lecteur Excel indisponible. Enregistrez le fichier en CSV UTF-8 ou vérifiez la connexion.'))};script.onload=()=>{if(!window.XLSX){fail();return}clearTimeout(timer);resolve()};script.onerror=fail;timer=setTimeout(fail,15000);document.head.appendChild(script)});
+ return excelLoading;
+}
+function mappingValue(){return Object.fromEntries(IMPORT_FIELDS.map(([key])=>[key,Number($('map_'+key).value)]))}
+function renderImportPreview(){
+ const plan=planImport(importRows,mappingValue(),db.parts,importLineOffset);
+ $('importSummary').textContent=plan.ready.length+' référence(s) prête(s) · '+plan.errors.length+' erreur(s) · '+plan.count+' ligne(s) de pièces';
+ $('importErrors').textContent=plan.errors.length?plan.errors.slice(0,15).join('\n')+(plan.errors.length>15?'\n… autres erreurs non affichées.':'')+'\nCorrigez les erreurs avant de confirmer.':'Aucune erreur détectée. Aucune fiche existante ne sera modifiée.';
+ $('importPreview').innerHTML=plan.ready.length?'<table class="import-table"><thead><tr><th>Référence</th><th>Désignation</th><th>Code-barres</th><th>Stock</th><th>Seuil</th></tr></thead><tbody>'+plan.ready.slice(0,25).map(p=>'<tr><td>'+esc(p.ref)+'</td><td>'+esc(p.name)+'</td><td>'+esc(p.barcode)+'</td><td>'+p.stock+'</td><td>'+p.min+'</td></tr>').join('')+'</tbody></table>'+(plan.ready.length>25?'<p class="note">25 premières pièces affichées.</p>':''):'';
+ $('importConfirm').disabled=!!plan.errors.length||!plan.ready.length;
+ return plan;
+}
+function prepareImportRows(rows){
+ if(!Array.isArray(rows)||rows.length>MAX_IMPORT_ROWS+1)throw Error('Maximum 2 000 lignes de pièces par import.');
+ let start=rows.findIndex(row=>Array.isArray(row)&&row.some(v=>strCell(v)!==''));if(start<0)throw Error('Fichier vide.');
+ let header=rows[start].map(strCell);let width=Math.max(header.length,...rows.slice(start+1).map(row=>row.length));if(width>MAX_IMPORT_COLS)throw Error('Maximum 100 colonnes.');
+ importHeaders=Array.from({length:width},(_,i)=>header[i]||'Colonne '+(i+1)+' (sans titre)');importRows=rows.slice(start+1);importLineOffset=start+1;
+ const map=autoImportMap(header);
+ $('importMapping').innerHTML=IMPORT_FIELDS.map(([key,label])=>'<div><label for="map_'+key+'">'+esc(label)+(['ref','name'].includes(key)?' *':'')+'</label><select id="map_'+key+'"><option value="-1">Non importé</option>'+importHeaders.map((v,i)=>'<option value="'+i+'"'+(map[key]===i?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>').join('');
+ $('importMapping').querySelectorAll('select').forEach(el=>el.onchange=renderImportPreview);$('importConfig').hidden=false;renderImportPreview();
+}
+function resetImport(){importToken++;importRows=[];importHeaders=[];importBook=null;$('importConfig').hidden=true;$('importSheetWrap').hidden=true;$('importConfirm').disabled=true;$('importInfo').textContent='';$('importFile').value='';$('importChoose').disabled=false;$('importExample').disabled=false}
+function readImportSheet(){
+ const name=$('importSheet').value,ws=importBook?.Sheets[name];if(!ws||!ws['!ref'])throw Error('Feuille vide.');
+ const range=window.XLSX.utils.decode_range(ws['!fullref']||ws['!ref']);if(range.e.r>=MAX_IMPORT_ROWS+1||range.e.c>=MAX_IMPORT_COLS)throw Error('Maximum 2 000 lignes de pièces et 100 colonnes.');
+ for(const k of Object.keys(ws))if(k[0]!=='!'&&(ws[k]?.f||ws[k]?.t==='e'))throw Error('Cette feuille contient des formules ou des erreurs. Copiez-collez les valeurs dans une feuille vide avant l’import.');
+ prepareImportRows(window.XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:'',blankrows:true,range:0}));
+}
+$('openImport').onclick=()=>{resetImport();$('importDialog').showModal()};
+$('importDialog').addEventListener('close',resetImport);
+$('importChoose').onclick=()=>$('importFile').click();
+$('templateStock').onclick=()=>csv('modele-stock-vierge.csv',[IMPORT_FIELDS.map(f=>f[1])]);
+$('importExample').onclick=()=>{
+ resetImport();$('importInfo').textContent='Exemple fictif — aucune donnée ajoutée avant confirmation.';
+ prepareImportRows([IMPORT_FIELDS.map(f=>f[1]),['DEMO-IMPORT-01','Joint de porte test','DEMOQR0001','Test','Modèle A','Joints','Bac 01','Fournisseur test','12,50','4','2','Exemple'],['DEMO-IMPORT-02','Bougie test','','Test','Modèle B','Allumage','Bac 02','Fournisseur test','25,00','2','2','Exemple']]);
+};
+$('importSheet').onchange=()=>{try{$('importConfig').hidden=true;$('importConfirm').disabled=true;readImportSheet();$('importInfo').textContent='Feuille : '+$('importSheet').value+' — vérifiez l’aperçu.'}catch(e){$('importInfo').textContent=e.message}};
+$('importFile').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;resetImport();const token=importToken;$('importChoose').disabled=true;$('importExample').disabled=true;$('importInfo').textContent='Lecture de '+file.name+'…';
+ try{
+  if(file.size>8*1024*1024)throw Error('Fichier trop volumineux (8 Mo maximum).');
+  const buf=await file.arrayBuffer();if(token!==importToken)return;
+  if(/\.xlsx$/i.test(file.name)){await loadExcelImport();if(token!==importToken)return;importBook=window.XLSX.read(buf,{type:'array',sheetRows:MAX_IMPORT_ROWS+2,cellFormula:true,cellText:true,cellDates:false});if(!importBook.SheetNames.length)throw Error('Classeur vide.');$('importSheet').replaceChildren(...importBook.SheetNames.map(name=>{const el=document.createElement('option');el.value=name;el.textContent=name;return el}));$('importSheetWrap').hidden=importBook.SheetNames.length<2;readImportSheet()}
+  else if(/\.(csv|tsv)$/i.test(file.name)){prepareImportRows(parseImportCSV(decodeImportCSV(buf)))}
+  else throw Error('Format non accepté. Choisissez un fichier .xlsx ou .csv.');
+  $('importInfo').textContent='Fichier : '+file.name+' — vérifiez l’aperçu.';
+ }catch(e){if(token===importToken){$('importConfig').hidden=true;$('importConfirm').disabled=true;$('importInfo').textContent=e.message}}
+ finally{if(token===importToken){$('importChoose').disabled=false;$('importExample').disabled=false}}
+};
+$('importConfirm').onclick=()=>{
+ if(!persistent){$('importInfo').textContent='Stockage local indisponible. Import annulé pour éviter de perdre des données.';return}
+ try{
+ const plan=renderImportPreview();if(plan.errors.length||!plan.ready.length)return;
+ if(!confirm('Ajouter '+plan.ready.length+' nouvelle(s) référence(s) ? Les pièces existantes restent inchangées.'))return;
+ const parts=plan.ready.map(p=>({...p,id:id()})),moves=parts.filter(p=>p.stock>0).map(p=>makeMove(p,p.stock,day(),'','Stock initial — import'));
+ const next=validate({...db,parts:[...db.parts,...parts],moves:[...db.moves,...moves]});commit(next);$('importDialog').close();$('search').value='';$('filter').value='all';setTab('stock');toast(parts.length+' pièce(s) importée(s)');
+ }catch(e){$('importInfo').textContent='Import annulé : '+e.message}
+};
+
 render();
 </script></body></html>
