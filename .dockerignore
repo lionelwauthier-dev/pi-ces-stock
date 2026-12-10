@@ -4,3 +4,8 @@
 !server/app.cjs
 !server/domain.cjs
 !server/test.cjs
+
+!server/web/
+!server/web/index.html
+!logo-pieces-stock.svg
+!apple-touch-icon.png

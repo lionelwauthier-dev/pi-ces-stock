@@ -19,7 +19,7 @@ function change(db,revision,cmd,actor){
   const current=snapshot(db);if(revision!==current.revision)throw new StockError('Stock actualisé par un autre utilisateur. Rechargez avant de réessayer.',409);
   const out=apply(current.state,cmd,actor,{id:()=>crypto.randomUUID(),now:()=>new Date()}),rev=revision+1;
   db.prepare('UPDATE stock SET revision=?,payload=? WHERE id=1').run(rev,JSON.stringify(out.state));
-  db.prepare('INSERT INTO audit(revision,actor_id,at,payload) VALUES(?,?,?,?)').run(rev,actor.id,out.audit.at,JSON.stringify(out.audit));return {revision:rev,result:out.result};
+  db.prepare('INSERT INTO audit(revision,actor_id,at,payload) VALUES(?,?,?,?)').run(rev,actor.id,out.audit.at,JSON.stringify(out.audit));return {revision:rev,result:out.result,state:out.state};
  });
 }
 const passwordHash=(p,s)=>crypto.scryptSync(p,s,64,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString('hex');
@@ -61,6 +61,13 @@ function makeServer(db,{origin,allowHttpLocal=false}){
    const route=(req.url??'').split('?')[0],method=req.method;
    if(!['GET','POST'].includes(method))throw new StockError('Méthode interdite.',405);
    if((method==='POST'||req.headers.origin)&&req.headers.origin!==origin)throw new StockError('Origine non autorisée.',403);
+   if(method==='GET'&&['/','/index.html','/logo-pieces-stock.svg','/apple-touch-icon.png'].includes(route)){
+    const files={'/':'web/index.html','/index.html':'web/index.html','/logo-pieces-stock.svg':'../logo-pieces-stock.svg','/apple-touch-icon.png':'../apple-touch-icon.png'};
+    const type=route.endsWith('.svg')?'image/svg+xml':route.endsWith('.png')?'image/png':'text/html; charset=utf-8';
+    const file=fs.readFileSync(path.join(__dirname,files[route]));
+    res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+    return res.end(file);
+   }
    if(route==='/api/health'&&method==='GET')return send(res,200,{status:'ok'});
    if(route==='/api/login'&&method==='POST'){
     const b=await readJson(req);const login=typeof b.login==='string'?b.login.toLowerCase():'';
