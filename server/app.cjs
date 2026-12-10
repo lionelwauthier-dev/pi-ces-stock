@@ -1,0 +1,104 @@
+'use strict';
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {DatabaseSync}=require('node:sqlite');
+const {StockError,empty,apply}=require('./domain.cjs');
+const SESSION=8*3600*1000,BODY_MAX=24*1024*1024;
+const hash=t=>crypto.createHash('sha256').update(t).digest('hex');
+function openDb(file){
+ if(file!==':memory:')fs.mkdirSync(path.dirname(path.resolve(file)),{recursive:true,mode:0o700});
+ const db=new DatabaseSync(file);
+ db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS stock(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, login TEXT UNIQUE NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('admin','collaborator')), salt TEXT NOT NULL, password TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1); CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL, actor_id TEXT NOT NULL, at TEXT NOT NULL, payload TEXT NOT NULL); CREATE TABLE IF NOT EXISTS login_limits(key TEXT PRIMARY KEY, since INTEGER NOT NULL, attempts INTEGER NOT NULL);");
+ db.prepare('INSERT OR IGNORE INTO stock VALUES(1,0,?)').run(JSON.stringify(empty()));
+ if(file!==':memory:'&&process.platform!=='win32')fs.chmodSync(file,0o600);return db;
+}
+function atomic(db,fn){db.exec('BEGIN IMMEDIATE');try{const out=fn();db.exec('COMMIT');return out}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}}
+function snapshot(db){const r=db.prepare('SELECT revision,payload FROM stock WHERE id=1').get();return {revision:r.revision,state:JSON.parse(r.payload)}}
+function change(db,revision,cmd,actor){
+ if(!Number.isSafeInteger(revision)||revision<0)throw new StockError('Version du stock requise.',400);
+ return atomic(db,()=>{
+  const current=snapshot(db);if(revision!==current.revision)throw new StockError('Stock actualisé par un autre utilisateur. Rechargez avant de réessayer.',409);
+  const out=apply(current.state,cmd,actor,{id:()=>crypto.randomUUID(),now:()=>new Date()}),rev=revision+1;
+  db.prepare('UPDATE stock SET revision=?,payload=? WHERE id=1').run(rev,JSON.stringify(out.state));
+  db.prepare('INSERT INTO audit(revision,actor_id,at,payload) VALUES(?,?,?,?)').run(rev,actor.id,out.audit.at,JSON.stringify(out.audit));return {revision:rev,result:out.result};
+ });
+}
+const passwordHash=(p,s)=>crypto.scryptSync(p,s,64,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString('hex');
+const publicUser=u=>({id:u.id,login:u.login,name:u.name,role:u.role});
+function createUser(db,{login,name,role,password}){
+ if(typeof login!=='string'||!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(login)||typeof name!=='string'||!name.trim()||name.trim().length>100||!['admin','collaborator'].includes(role))throw Error('Identifiant, nom ou rôle invalide.');
+ if(typeof password!=='string'||password.length<12||password.length>256)throw Error('Mot de passe : 12 à 256 caractères.');
+ const salt=crypto.randomBytes(24).toString('hex'),id=crypto.randomUUID();
+ db.prepare('INSERT INTO users(id,login,name,role,salt,password) VALUES(?,?,?,?,?,?)').run(id,login,name.trim(),role,salt,passwordHash(password,salt));
+ return {id,login,name:name.trim(),role};
+}
+function authenticate(db,login,password){
+ if(typeof login!=='string'||login.length>64||typeof password!=='string'||password.length>256)return null;
+ const u=db.prepare('SELECT * FROM users WHERE login=? AND active=1').get(login.toLowerCase());
+ const actual=passwordHash(password,u?.salt??'000000000000000000000000000000000000000000000000');
+ if(!u||!crypto.timingSafeEqual(Buffer.from(actual,'hex'),Buffer.from(u.password,'hex')))return null;return publicUser(u);
+}
+function newSession(db,user){const token=crypto.randomBytes(32).toString('base64url');db.prepare('DELETE FROM sessions WHERE expires<=?').run(Date.now());db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token),user.id,Date.now()+SESSION);return token}
+function token(req){return /(?:^|;\s*)pieces_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie??'')?.[1]??''}
+function sessionUser(db,req){const t=token(req);if(!t)return null;const u=db.prepare('SELECT u.id,u.login,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1').get(hash(t),Date.now());return u?publicUser(u):null}
+function logout(db,req){const t=token(req);if(t)db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(t))}
+function limitLogin(db,key){
+ const t=Date.now();db.prepare('DELETE FROM login_limits WHERE since<?').run(t-15*60*1000);
+ const r=db.prepare('SELECT attempts FROM login_limits WHERE key=?').get(key);if(r&&r.attempts>=12)throw new StockError('Trop de tentatives. Réessayez ultérieurement.',429);
+ db.prepare('INSERT INTO login_limits VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1').run(key,t);
+}
+function readJson(req){
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))return Promise.reject(new StockError('JSON requis.',415));
+ return new Promise((resolve,reject)=>{let size=0,chunks=[],failed=false;req.on('data',c=>{if(failed)return;size+=c.length;if(size>BODY_MAX){failed=true;chunks=[];reject(new StockError('Requête trop volumineuse.',413));return}chunks.push(c)});req.on('end',()=>{if(failed)return;try{const o=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!o||typeof o!=='object'||Array.isArray(o))throw Error();resolve(o)}catch{reject(new StockError('JSON invalide.',400))}});req.on('error',reject);req.on('aborted',()=>reject(new StockError('Requête interrompue.',400)))})
+}
+function makeServer(db,{origin,allowHttpLocal=false}){
+ const url=new URL(origin);if(url.origin!==origin)throw Error('PIECES_ORIGIN doit être une origine sans chemin.');
+ const secure=url.protocol==='https:';
+ if(!secure&&!(allowHttpLocal&&url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))throw Error('HTTPS requis sauf test local explicite.');
+ const cookie=(t,s)=>'pieces_session='+t+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+s+(secure?'; Secure':'');
+ function send(res,status,value,extra={}){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'",...extra});res.end(JSON.stringify(value))}
+ const server=http.createServer(async(req,res)=>{
+  try{
+   const route=(req.url??'').split('?')[0],method=req.method;
+   if(!['GET','POST'].includes(method))throw new StockError('Méthode interdite.',405);
+   if((method==='POST'||req.headers.origin)&&req.headers.origin!==origin)throw new StockError('Origine non autorisée.',403);
+   if(route==='/api/health'&&method==='GET')return send(res,200,{status:'ok'});
+   if(route==='/api/login'&&method==='POST'){
+    const b=await readJson(req);const login=typeof b.login==='string'?b.login.toLowerCase():'';
+    limitLogin(db,'ip:'+(req.socket.remoteAddress??'unknown'));
+    const user=authenticate(db,login,b.password);if(!user)throw new StockError('Identifiant ou mot de passe incorrect.',401);
+    const t=newSession(db,user);return send(res,200,{user},{'Set-Cookie':cookie(t,SESSION/1000)});
+   }
+   const actor=sessionUser(db,req);if(!actor)throw new StockError('Connexion requise.',401);
+   if(route==='/api/logout'&&method==='POST'){logout(db,req);return send(res,200,{ok:true},{'Set-Cookie':cookie('',0)})}
+   if(route==='/api/me'&&method==='GET')return send(res,200,{user:actor});
+   if(route==='/api/stock'&&method==='GET')return send(res,200,snapshot(db));
+   if(route==='/api/commands'&&method==='POST'){
+    const b=await readJson(req),u=sessionUser(db,req);if(!u)throw new StockError('Session expirée.',401);
+    return send(res,200,change(db,b.expectedRevision,b.command,u));
+   }
+   if(route==='/api/backup'&&method==='GET'){
+    if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);
+    return send(res,200,snapshot(db).state,{'Content-Disposition':'attachment; filename="pieces-stock-backup.json"'});
+   }
+   if(route==='/api/audit'&&method==='GET'){
+    if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);
+    return send(res,200,{entries:db.prepare('SELECT revision,payload FROM audit ORDER BY seq DESC LIMIT 200').all().map(r=>({revision:r.revision,...JSON.parse(r.payload)}))});
+   }
+   throw new StockError('Route inconnue.',404);
+  }catch(e){if(!res.headersSent)send(res,e instanceof StockError?e.status:500,{error:e instanceof StockError?e.message:'Erreur interne.'});else res.end();if(!(e instanceof StockError))console.error(e.message)}
+ });
+ server.requestTimeout=30000;server.headersTimeout=10000;return server;
+}
+if(require.main===module){
+ const file=process.env.PIECES_DB||path.join(os.homedir(),'.pieces-stock','stock.sqlite');
+ const db=openDb(file),[action,role,login,name]=process.argv.slice(2);
+ if(action==='create-user'){
+  try{const password=fs.readFileSync(0,'utf8').replace(/\r?\n$/,'');console.log('Compte créé : '+createUser(db,{role,login,name,password}).login)}finally{db.close()}
+ }else if(action==='serve'){
+  const origin=process.env.PIECES_ORIGIN||'http://127.0.0.1:8080',port=Number(process.env.PORT||8080);
+  const server=makeServer(db,{origin,allowHttpLocal:process.env.PIECES_ALLOW_HTTP_LOCAL==='1'});
+  server.listen(port,'127.0.0.1',()=>console.log('API Pièces Stock sur la boucle locale : '+port));
+  for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>{db.close();process.exit(0)}));
+ }else{db.close();console.error('Usage : node server/app.cjs serve | create-user ROLE LOGIN NOM (mot de passe sur stdin)');process.exitCode=1}
+}
+module.exports={openDb,snapshot,change,createUser,authenticate,makeServer};
