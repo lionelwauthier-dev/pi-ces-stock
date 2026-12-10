@@ -97,7 +97,9 @@ if(require.main===module){
  }else if(action==='serve'){
   const origin=process.env.PIECES_ORIGIN||'http://127.0.0.1:8080',port=Number(process.env.PORT||8080);
   const server=makeServer(db,{origin,allowHttpLocal:process.env.PIECES_ALLOW_HTTP_LOCAL==='1'});
-  server.listen(port,'127.0.0.1',()=>console.log('API Pièces Stock sur la boucle locale : '+port));
+  const bind=process.env.PIECES_CONTAINER==='1'?'0.0.0.0':'127.0.0.1';
+  if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT invalide.');
+  server.listen(port,bind,()=>console.log('API Pièces Stock : '+bind+':'+port));
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>{db.close();process.exit(0)}));
  }else{db.close();console.error('Usage : node server/app.cjs serve | create-user ROLE LOGIN NOM (mot de passe sur stdin)');process.exitCode=1}
 }

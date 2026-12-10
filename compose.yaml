@@ -1,0 +1,37 @@
+name: pieces-stock-test
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      PIECES_DB: /data/stock.sqlite
+      PIECES_CONTAINER: "1"
+      PORT: "8080"
+      PIECES_ORIGIN: "${PIECES_ORIGIN:-http://127.0.0.1:18080}"
+      PIECES_ALLOW_HTTP_LOCAL: "${PIECES_ALLOW_HTTP_LOCAL:-1}"
+    ports:
+      - "127.0.0.1:${PIECES_HOST_PORT:-18080}:8080"
+    volumes:
+      - stock_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.75
+    pids_limit: 128
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+volumes:
+  stock_data:

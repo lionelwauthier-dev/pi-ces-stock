@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!server/
+!server/app.cjs
+!server/domain.cjs
+!server/test.cjs
