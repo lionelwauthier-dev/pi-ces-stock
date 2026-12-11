@@ -74,3 +74,45 @@ test('gestion des comptes : droits, révocation, confidentialité et mot de pass
   const audit=await (await get('/api/audit',a.cookie)).json();assert.ok(audit.entries.some(e=>e.type==='user-update'));assert.ok(!JSON.stringify(audit).includes(pwd));assert.ok(!JSON.stringify(audit).includes(newPwd));
  }finally{await new Promise(resolve=>server.close(resolve));db.close()}
 });
+
+test('sauvegarde complète, rétention, droits, vérification et restauration',async()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {DatabaseSync}=require('node:sqlite');
+ const {makeBackupStore,retention,localTime}=require('./backups.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pieces-backup-test-')),db=openDb(':memory:');
+ const pwd='backup-test-password-123',a=createUser(db,{login:'admin-test',name:'Admin test',role:'admin',password:pwd});
+ createUser(db,{login:'col-test',name:'Collègue test',role:'collaborator',password:pwd});
+ let date=new Date('2026-12-11T01:00:00Z');
+ const store=makeBackupStore(db,dir,{clock:()=>date});
+ const origin='http://127.0.0.1:8080',server=makeServer(db,{origin,allowHttpLocal:true,backupStore:store});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ const post=(route,body,cookie='')=>fetch(base+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
+ const get=(route,cookie)=>fetch(base+route,{headers:{Cookie:cookie}});
+ const sign=async(login,password)=>{const r=await post('/api/login',{login,password});assert.equal(r.status,200);return r.headers.get('set-cookie').split(';')[0]};
+ try{
+  const ac=await sign('admin-test',pwd),cc=await sign('col-test',pwd);
+  const c=change(db,0,{type:'create',part},a);
+  assert.equal((await get('/api/backups',cc)).status,403);
+  assert.equal((await post('/api/backups',{},cc)).status,403);
+  assert.equal(localTime(date).hour,2);assert.equal(store.scheduled(),true);assert.equal(store.scheduled(),true);
+  assert.equal(store.list().length,2);
+  assert.deepEqual(retention(['daily-2026-11-11.sqlite','daily-2026-11-12.sqlite','monthly-2025-12.sqlite','monthly-2026-01.sqlite','outside.sqlite'],date),['daily-2026-11-11.sqlite','monthly-2025-12.sqlite']);
+  const made=await post('/api/backups',{},ac);assert.equal(made.status,200);const saved=await made.json();assert.match(saved.sha256,/^[a-f0-9]{64}$/);
+  const copy=new DatabaseSync(store.checked(saved.name).file,{readOnly:true});
+  try{assert.equal(copy.prepare('SELECT count(*) AS n FROM sessions').get().n,0);assert.equal(copy.prepare('SELECT count(*) AS n FROM users').get().n,2);assert.equal(copy.prepare('PRAGMA integrity_check').get().integrity_check,'ok')}finally{copy.close()}
+  assert.equal((await get('/api/backups/file?name='+encodeURIComponent(saved.name),cc)).status,403);
+  const file=await get('/api/backups/file?name='+encodeURIComponent(saved.name),ac);assert.equal(file.status,200);assert.equal(file.headers.get('x-backup-sha256'),saved.sha256);assert.equal(Buffer.from(await file.arrayBuffer()).subarray(0,15).toString(),'SQLite format 3');
+  assert.equal((await get('/api/backups/file?name=..%2Fstock.sqlite',ac)).status,400);
+  change(db,1,{type:'move',partId:c.result.id,delta:-2},a);
+  assert.equal((await post('/api/backups/restore',{name:saved.name,password:pwd,confirmation:'RESTAURER'},cc)).status,403);
+  assert.equal((await post('/api/backups/restore',{name:saved.name,password:'incorrect',confirmation:'RESTAURER'},ac)).status,400);
+  assert.equal((await post('/api/backups/restore',{name:saved.name,password:pwd,confirmation:'NON'},ac)).status,400);
+  const corrupt=store.create('manual');fs.appendFileSync(store.checked(corrupt.name).file,'corruption');assert.throws(()=>store.checked(corrupt.name),e=>e.status===409);
+  const restored=await post('/api/backups/restore',{name:saved.name,password:pwd,confirmation:'RESTAURER'},ac);assert.equal(restored.status,200);const result=await restored.json();assert.ok(result.safety.startsWith('safety-'));
+  assert.equal(snapshot(db).state.parts[0].stock,5);assert.equal(snapshot(db).revision,3);
+  assert.equal((await get('/api/me',ac)).status,401);assert.equal((await get('/api/me',cc)).status,401);
+  const again=await sign('admin-test',pwd);assert.equal((await get('/api/stock',again)).status,200);
+  const safetyDb=new DatabaseSync(store.checked(result.safety).file,{readOnly:true});try{assert.equal(JSON.parse(safetyDb.prepare('SELECT payload FROM stock WHERE id=1').get().payload).parts[0].stock,3)}finally{safetyDb.close()}
+ }finally{await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true})}
+});

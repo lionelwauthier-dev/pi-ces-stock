@@ -3,6 +3,7 @@
 !server/
 !server/app.cjs
 !server/domain.cjs
+!server/backups.cjs
 !server/test.cjs
 
 !server/web/
