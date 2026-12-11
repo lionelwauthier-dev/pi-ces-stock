@@ -25,11 +25,50 @@ function change(db,revision,cmd,actor){
 const passwordHash=(p,s)=>crypto.scryptSync(p,s,64,{N:32768,r:8,p:1,maxmem:64*1024*1024}).toString('hex');
 const publicUser=u=>({id:u.id,login:u.login,name:u.name,role:u.role});
 function createUser(db,{login,name,role,password}){
- if(typeof login!=='string'||!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(login)||typeof name!=='string'||!name.trim()||name.trim().length>100||!['admin','collaborator'].includes(role))throw Error('Identifiant, nom ou rôle invalide.');
- if(typeof password!=='string'||password.length<12||password.length>256)throw Error('Mot de passe : 12 à 256 caractères.');
+ if(typeof login!=='string'||!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(login)||typeof name!=='string'||!name.trim()||name.trim().length>100||!['admin','collaborator'].includes(role))throw new StockError('Identifiant, nom ou rôle invalide.',400);
+ if(typeof password!=='string'||password.length<12||password.length>256)throw new StockError('Mot de passe : 12 à 256 caractères.',400);
+ if(db.prepare('SELECT id FROM users WHERE login=?').get(login))throw new StockError('Cet identifiant existe déjà.',409);
  const salt=crypto.randomBytes(24).toString('hex'),id=crypto.randomUUID();
  db.prepare('INSERT INTO users(id,login,name,role,salt,password) VALUES(?,?,?,?,?,?)').run(id,login,name.trim(),role,salt,passwordHash(password,salt));
  return {id,login,name:name.trim(),role};
+}
+function listUsers(db){
+ return db.prepare('SELECT id,login,name,role,active FROM users ORDER BY name COLLATE NOCASE,login').all().map(u=>({...publicUser(u),active:u.active===1}));
+}
+function auditAccount(db,actor,type,details){
+ const at=new Date().toISOString();
+ db.prepare('INSERT INTO audit(revision,actor_id,at,payload) VALUES(?,?,?,?)').run(snapshot(db).revision,actor.id,at,JSON.stringify({type,actorId:actor.id,actorName:actor.name,at,...details}));
+}
+function adminAccount(db,actor,cmd){
+ if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);
+ return atomic(db,()=>{
+  if(cmd.type==='create'){
+   const user=createUser(db,{login:typeof cmd.login==='string'?cmd.login.trim().toLowerCase():cmd.login,name:cmd.name,role:cmd.role,password:cmd.password});
+   auditAccount(db,actor,'user-create',{userId:user.id,login:user.login,role:user.role});return {user:{...user,active:true}};
+  }
+  if(cmd.type!=='update')throw new StockError('Opération inconnue.',400);
+  const old=db.prepare('SELECT id,login,name,role,active FROM users WHERE id=?').get(typeof cmd.id==='string'?cmd.id:'');
+  if(!old)throw new StockError('Utilisateur introuvable.',404);
+  if(old.id===actor.id)throw new StockError('Modifiez votre mot de passe dans votre espace personnel. Votre compte administrateur ne peut pas être modifié ici.',403);
+  if(typeof cmd.name!=='string'||!cmd.name.trim()||cmd.name.trim().length>100||!['admin','collaborator'].includes(cmd.role)||typeof cmd.active!=='boolean')throw new StockError('Nom, rôle ou statut invalide.',400);
+  if(old.role==='admin'&&old.active===1&&(!cmd.active||cmd.role!=='admin')&&db.prepare("SELECT count(*) AS n FROM users WHERE role='admin' AND active=1").get().n<=1)throw new StockError('Conservez au moins un administrateur actif.',409);
+  const reset=cmd.password!==undefined&&cmd.password!=='';
+  if(reset&&(typeof cmd.password!=='string'||cmd.password.length<12||cmd.password.length>256))throw new StockError('Mot de passe : 12 à 256 caractères.',400);
+  db.prepare('UPDATE users SET name=?,role=?,active=? WHERE id=?').run(cmd.name.trim(),cmd.role,cmd.active?1:0,old.id);
+  if(reset){const salt=crypto.randomBytes(24).toString('hex');db.prepare('UPDATE users SET salt=?,password=? WHERE id=?').run(salt,passwordHash(cmd.password,salt),old.id)}
+  if(reset||old.role!==cmd.role||old.active!==Number(cmd.active)||old.name!==cmd.name.trim())db.prepare('DELETE FROM sessions WHERE user_id=?').run(old.id);
+  auditAccount(db,actor,'user-update',{userId:old.id,login:old.login,role:cmd.role,active:cmd.active,passwordReset:reset});
+  return {user:{id:old.id,login:old.login,name:cmd.name.trim(),role:cmd.role,active:cmd.active}};
+ });
+}
+function changeOwnPassword(db,actor,cmd){
+ if(typeof cmd.current!=='string'||cmd.current.length>256||typeof cmd.password!=='string'||cmd.password.length<12||cmd.password.length>256)throw new StockError('Mot de passe : 12 à 256 caractères.',400);
+ return atomic(db,()=>{
+  if(!authenticate(db,actor.login,cmd.current))throw new StockError('Mot de passe actuel incorrect.',400);
+  if(cmd.password===cmd.current)throw new StockError('Choisissez un nouveau mot de passe.',400);
+  const salt=crypto.randomBytes(24).toString('hex');db.prepare('UPDATE users SET salt=?,password=? WHERE id=?').run(salt,passwordHash(cmd.password,salt),actor.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(actor.id);auditAccount(db,actor,'user-password',{userId:actor.id});return {ok:true};
+ });
 }
 function authenticate(db,login,password){
  if(typeof login!=='string'||login.length>64||typeof password!=='string'||password.length>256)return null;
@@ -82,6 +121,20 @@ function makeServer(db,{origin,allowHttpLocal=false}){
    if(route==='/api/commands'&&method==='POST'){
     const b=await readJson(req),u=sessionUser(db,req);if(!u)throw new StockError('Session expirée.',401);
     return send(res,200,change(db,b.expectedRevision,b.command,u));
+   }
+   if(route==='/api/users'&&method==='GET'){
+    if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);
+    return send(res,200,{users:listUsers(db)});
+   }
+   if(route==='/api/users'&&method==='POST'){
+    if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);
+    const b=await readJson(req),u=sessionUser(db,req);if(!u)throw new StockError('Session expirée.',401);
+    return send(res,200,adminAccount(db,u,b));
+   }
+   if(route==='/api/password'&&method==='POST'){
+    const b=await readJson(req),u=sessionUser(db,req);if(!u)throw new StockError('Session expirée.',401);
+    limitLogin(db,'password:'+u.id);
+    return send(res,200,changeOwnPassword(db,u,b),{'Set-Cookie':cookie('',0)});
    }
    if(route==='/api/backup'&&method==='GET'){
     if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);
