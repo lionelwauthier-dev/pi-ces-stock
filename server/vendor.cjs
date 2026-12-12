@@ -43,7 +43,12 @@ function prepare(){
    assets.push({name:s.name,version:s.version,spec:s.spec,file:s.out,sha256:digest(content)});
    notices.push('\n=== '+s.name+' '+s.version+' | '+(meta.license||'Voir notices')+' ===\nSource : '+s.spec);
    const files=fs.readdirSync(root).filter(n=>/^(licen[cs]e|notice|copying|third.party)/i.test(n)&&fs.statSync(path.join(root,n)).isFile());
-   if(!files.some(n=>/^(licen[cs]e|copying)/i.test(n)))throw Error('Licence introuvable : '+s.name);
+   if(!files.some(n=>/^(licen[cs]e|copying)/i.test(n))){
+    // The published qrcode-generator 1.4.4 npm tarball omits LICENSE.
+    // Preserve the author's original MIT text, verified in the upstream repository.
+    if(s.name!=='qrcode-generator'||s.version!=='1.4.4'||meta.license!=='MIT'||!content.subarray(0,4096).toString('utf8').includes('Kazuhiko Arase')||!content.subarray(0,4096).toString('utf8').includes('MIT'))throw Error('Licence introuvable : '+s.name);
+    notices.push('\n--- Licence officielle : https://github.com/kazuhikoarase/qrcode-generator/blob/master/LICENSE (blob 150770c0fc2994865ccdbef6662735cc083e780d) ---\n'+"MIT License\n\nCopyright (c) 2009 Kazuhiko Arase\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n");
+   }
    for(const f of files)notices.push('\n--- '+f+' ---\n'+fs.readFileSync(path.join(root,f),'utf8'));
    // html5-qrcode may bundle decoder dependencies; include their available notices.
    if(s.name==='html5-qrcode')for(const dep of ['@zxing/library','@zxing/text-encoding','ts-custom-error']){
