@@ -36,3 +36,8 @@ Stock cible facultatif, strictement supérieur au seuil (plafond 1 milliard). Po
 ## Correctif 2.5.1-test — impression QR
 
 Le PNG d'impression est préparé et décodé avant d'activer le bouton Imprimer. L'image reste disponible jusqu'à la fermeture de l'étiquette, sans effacement au retour de l'aperçu. Le support hors écran est repositionné en impression à 60 × 40 mm. Test de contrôle d'état ajouté : onze tests Docker à exécuter. Vérifier également l'aperçu Chrome et le scan d'une étiquette papier à l'échelle 100 % ; désactiver les en-têtes et pieds de page dans les options du navigateur. Aucun changement de données, droits ni stock.
+
+
+## Version 2.6-test — catalogue A4 pour farde
+
+Stock > Catalogue A4 : sélection des références dans la liste filtrée (recherche et filtre du stock), tri par marque, catégorie, emplacement ou désignation, photos facultatives, 4 ou 6 fiches par feuille. Les QR encodent exactement le même identifiant stable que les étiquettes 60 × 40, sans prix ni quantités. Impression A4 portrait, marge gauche de 22 mm via page CSS nommée, échelle 100 %, en-têtes/pieds du navigateur désactivés. Maximum 120 références par impression pour limiter la mémoire et le nombre de pages ; filtrer par marque ou emplacement pour les gros catalogues. Les textes exceptionnellement longs sont abrégés. Préparer les images et les décoder avant d'activer Imprimer, conserver jusqu'à fermeture du dialogue ; modifier la sélection invalide l'aperçu. Aucun changement de données, droits, API, étiquette individuelle ou dépendance. Treize tests Docker à exécuter. Tester dans Chrome les deux formats, la pagination, la marge réelle (dépend des paramètres d'imprimante) et scanner une fiche imprimée. Ne pas imprimer de données de test pour le magasin.

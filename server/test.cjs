@@ -264,3 +264,49 @@ test('impression QR : attendre le décodage, refuser une ancienne image, conserv
  const html=fs.readFileSync(path.join(__dirname,'web/index.html'),'utf8');
  assert.match(html,/#labelPrint:not\(\[hidden\]\)\{display:block!important;position:static;left:auto;top:auto;width:60mm;height:40mm/);
 });
+
+
+test('catalogue A4 : sélection, tri, pagination, limite et aucune modification du stock',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ const js=fs.readFileSync(path.join(__dirname,'web/app.js'),'utf8'),start=js.indexOf('const CATALOG_LIMIT='),end=js.indexOf('let catalogueParts=');
+ assert.ok(start>=0&&end>start);const ctx=vm.createContext({});vm.runInContext(js.slice(start,end),ctx);
+ const parts=Array.from({length:13},(_,i)=>({id:String(i),ref:'R'+i,name:'Pièce '+i,brand:i%2?'A':'B',category:'Test',location:'Bac '+i,stock:i,purchase:null}));
+ const before=JSON.stringify(parts),selected=new Set(parts.filter(p=>p.id!=='0').map(p=>p.id));
+ const pages=ctx.cataloguePages(parts,selected,'brand',4);
+ assert.equal(pages.length,3);assert.equal(pages[0].length,4);assert.equal(pages[0][0].brand,'A');
+ assert.equal(pages.flat().some(p=>p.id==='0'),false);assert.equal(new Set(pages.flat().map(p=>p.id)).size,12);
+ assert.equal(ctx.cataloguePages(parts,selected,'location',6).length,2);
+ const all=new Set(parts.map(p=>p.id));assert.equal(ctx.cataloguePages(parts,all,'name',4)[3].length,1);
+ assert.throws(()=>ctx.cataloguePages(parts,new Set(),'brand',4),/Sélectionnez/);
+ assert.throws(()=>ctx.cataloguePages(parts,all,'brand',8),/invalide/);
+ const large=Array.from({length:121},(_,i)=>({id:String(i),name:'Pièce '+i}));assert.throws(()=>ctx.cataloguePages(large,new Set(large.map(p=>p.id)),'name',4),/120/);
+ assert.equal(JSON.stringify(parts),before);
+ const html=fs.readFileSync(path.join(__dirname,'web/index.html'),'utf8');
+ assert.match(html,/@page piecesCatalogue\{size:A4 portrait;margin:12mm 10mm 12mm 22mm\}/);
+ assert.match(html,/\.catalog-page:not\(:last-child\)\{break-after:page/);
+ assert.match(html,/#labelPrint:not\(\[hidden\]\)\{display:block!important;position:static;left:auto;top:auto;width:60mm;height:40mm/);
+});
+
+test('catalogue A4 : QR réel décodable, même identité, zone blanche de quatre modules',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ const js=fs.readFileSync(path.join(__dirname,'web/app.js'),'utf8');
+ const start=js.indexOf('const CATALOG_LIMIT='),end=js.indexOf('let catalogueParts=');
+ const qrStart=js.indexOf('const QR_PREFIX='),qrEnd=js.indexOf('function lookupScannedPart');
+ const ctx=vm.createContext({});vm.runInContext(js.slice(qrStart,qrEnd)+js.slice(start,end),ctx);
+ const qrcode=require('./vendor/qrcode.js'),jsQR=require('./vendor/jsQR.js');
+ let pixels,canvas={width:0,height:0,getContext(){
+   pixels=new Uint8ClampedArray(this.width*this.height*4);
+   const w=this.width;return {fillStyle:'#fff',fillRect(x,y,b,h){
+    const val=this.fillStyle==='#000'?0:255;
+    for(let row=y;row<y+h;row++)for(let col=x;col<x+b;col++){const i=(row*w+col)*4;pixels[i]=pixels[i+1]=pixels[i+2]=val;pixels[i+3]=255}
+   }};
+  },toDataURL(){return 'data:image/png;base64,test'}};
+ const part={id:'fictif-1 / é',ref:'TEST',name:'Pièce'};
+ ctx.catalogueQrImage(part,qrcode,()=>canvas);
+ const decoded=jsQR(pixels,canvas.width,canvas.height);
+ assert.ok(decoded);assert.equal(decoded.data,ctx.qrPayload(part));
+ const qr=qrcode(0,'M');qr.addData(ctx.qrPayload(part),'Byte');qr.make();
+ const cell=canvas.width/(qr.getModuleCount()+8);
+ assert.ok(Number.isInteger(cell));assert.equal(pixels[0],255);
+ assert.equal(pixels[((4*cell)*canvas.width+4*cell)*4],0);
+});

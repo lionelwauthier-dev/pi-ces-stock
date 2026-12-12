@@ -274,6 +274,108 @@ function labelImageBytes(){return Uint8Array.from(atob(labelPng.split(',')[1]),c
 $('labelTest').onclick=async()=>{if(!labelPng)return;const token=labelToken,pid=labelPartId;$('labelTest').disabled=true;$('labelStatus').dataset.state='';$('labelTest').textContent='Vérification…';$('labelStatus').textContent='Vérification du QR sur l’image générée…';try{const file=new Blob([labelImageBytes()],{type:'image/png'});const code=await decodePhotoQR(file,()=>token===labelToken&&$('labelDialog').open);if(token!==labelToken||!$('labelDialog').open)return;const p=lookupScannedPart(code,db.parts);if(!p||p.id!==pid||code!==qrPayload(p))throw Error('Le QR ne correspond pas à cette fiche. Ne pas imprimer.');$('labelStatus').dataset.state='ok';$('labelStatus').textContent='✓ QR vérifié : '+p.ref;$('labelTest').textContent='✓ QR vérifié';showStockResult($('labelStock'),p)}catch(e){if(token===labelToken&&$('labelDialog').open){$('labelStatus').dataset.state='error';$('labelStatus').textContent='Vérification impossible : '+e.message;$('labelTest').textContent='Retester le QR'}}finally{if(token===labelToken&&$('labelDialog').open)$('labelTest').disabled=false}};
 $('labelDownload').onclick=()=>{if(!labelPng)return;const bytes=labelImageBytes();const safe=labelRef.replace(/[^A-Za-z0-9._-]/g,'-').slice(0,80)||'piece';download('etiquette-'+safe+'.png',bytes,'image/png')};
 $('labelPrintBtn').onclick=printPreparedLabel;
+// Catalogue A4 : lecture seule, QR identique à l'étiquette de bac.
+const CATALOG_LIMIT=120;
+function cataloguePages(parts,selected,sort,perPage){
+ if(![4,6].includes(perPage)||!['brand','category','location','name'].includes(sort))throw Error('Mise en page invalide.');
+ const compare=(a,b)=>String(a??'').localeCompare(String(b??''),'fr',{numeric:true,sensitivity:'base'});
+ const rows=parts.filter(p=>selected.has(p.id)).slice().sort((a,b)=>compare(a[sort],b[sort])||compare(a.name,b.name)||compare(a.ref,b.ref)||compare(a.id,b.id));
+ if(!rows.length||rows.length>CATALOG_LIMIT)throw Error('Sélectionnez de 1 à '+CATALOG_LIMIT+' références par impression.');
+ const pages=[];for(let i=0;i<rows.length;i+=perPage)pages.push(rows.slice(i,i+perPage));return pages;
+}
+function catalogueQrImage(p,makeQR=window.qrcode,newCanvas=()=>document.createElement('canvas')){
+ const qr=makeQR(0,'M');qr.addData(qrPayload(p),'Byte');qr.make();
+ const count=qr.getModuleCount(),cell=Math.floor(600/(count+8));
+ if(cell<3)throw Error('QR trop dense : '+p.ref);
+ const canvas=newCanvas();canvas.width=canvas.height=(count+8)*cell;
+ const ctx=canvas.getContext('2d');if(!ctx)throw Error('Génération du QR impossible.');
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000';
+ for(let y=0;y<count;y++)for(let x=0;x<count;x++)if(qr.isDark(y,x))ctx.fillRect((x+4)*cell,(y+4)*cell,cell,cell);
+ return canvas.toDataURL('image/png');
+}
+let catalogueParts=[],catalogueSelected=new Set(),catalogueToken=0,catalogueReady=false;
+function catalogueEl(tag,cls='',value=''){const el=document.createElement(tag);if(cls)el.className=cls;if(value)el.textContent=value;return el}
+function clearCataloguePrint(){
+ catalogueToken++;catalogueReady=false;$('catalogPrint').hidden=true;$('catalogPrint').replaceChildren();$('catalogPrintBtn').disabled=true;
+}
+function catalogueSummary(){
+ const n=catalogueSelected.size,per=Number($('catalogFormat').value);
+ $('catalogCount').textContent=n+' référence(s) sélectionnée(s) · '+Math.ceil(n/per)+' page(s) A4';
+ $('catalogPrepare').disabled=n===0||n>CATALOG_LIMIT;
+ $('catalogStatus').dataset.state=n>CATALOG_LIMIT?'error':'';
+ $('catalogStatus').textContent=n>CATALOG_LIMIT?'Maximum '+CATALOG_LIMIT+' références par impression. Affinez la recherche du stock ou réduisez la sélection.':'';
+}
+function invalidateCatalogue(){clearCataloguePrint();catalogueSummary()}
+function renderCatalogueList(){
+ const list=$('catalogList'),frag=document.createDocumentFragment();
+ for(const p of catalogueParts){
+  const row=catalogueEl('label','catalog-choice'),check=catalogueEl('input');check.type='checkbox';check.checked=catalogueSelected.has(p.id);
+  check.addEventListener('change',()=>{if(check.checked)catalogueSelected.add(p.id);else catalogueSelected.delete(p.id);invalidateCatalogue()});
+  const copy=catalogueEl('span');copy.append(catalogueEl('strong','',p.name),catalogueEl('small','',[p.ref,p.brand,p.location].filter(Boolean).join(' · ')));row.append(check,copy);frag.append(row);
+ }
+ list.replaceChildren(frag);
+}
+function openCatalogue(){
+ if(!account||!persistent||needsRefresh){toast('Actualisez le stock avant de préparer le catalogue.');return}
+ if(openDialogs())return;
+ clearCataloguePrint();
+ const q=norm($('search').value),f=$('filter').value;
+ catalogueParts=db.parts.filter(p=>(!q||norm([p.ref,p.barcode,p.name,p.brand,p.model,p.category,p.location,p.supplier].join(' ')).includes(q))&&(f==='all'||(f==='low'&&p.stock<=p.min)||(f==='out'&&p.stock===0))).slice().sort((a,b)=>a.name.localeCompare(b.name,'fr'));
+ catalogueSelected=new Set(catalogueParts.length<=CATALOG_LIMIT?catalogueParts.map(p=>p.id):[]);
+ $('catalogScope').textContent=catalogueParts.length+' référence(s) dans la liste actuelle du stock. Pour sélectionner une autre marque ou un autre emplacement, fermez cette fenêtre et utilisez la recherche du stock.';
+ renderCatalogueList();catalogueSummary();$('catalogDialog').showModal();
+}
+async function catalogueCard(p,includePhoto){
+ const card=catalogueEl('article','catalog-card');
+ const ref=catalogueEl('div','catalog-ref'+(p.ref.length>40?' catalog-long':''),p.ref);
+ const name=catalogueEl('div','catalog-name',p.name);
+ const visual=catalogueEl('div','catalog-visual'),qr=catalogueEl('img','catalog-qr');qr.alt='QR '+p.ref;qr.loading='eager';qr.src=catalogueQrImage(p);visual.append(qr);
+ await qr.decode();if(!qr.naturalWidth||!qr.naturalHeight)throw Error('QR illisible : '+p.ref);
+ if(includePhoto&&validPhoto(p.photo)){
+  const photo=catalogueEl('img','catalog-photo');photo.alt='Photo de la pièce';photo.loading='eager';photo.src=p.photo;
+  try{await photo.decode();if(photo.naturalWidth&&photo.naturalHeight)visual.append(photo)}catch(e){/* Une photo facultative illisible ne bloque pas le QR. */ }
+ }
+ const details=catalogueEl('div','catalog-details');
+ details.append(catalogueEl('div','catalog-model',[p.brand,p.model].filter(Boolean).join(' · ')||'Marque / modèle non renseignés'),catalogueEl('div','catalog-location','Emplacement : '+(p.location||'non renseigné')));
+ card.append(ref,name,visual,details);return card;
+}
+async function prepareCatalogue(){
+ if(!account||!$('catalogDialog').open)return;
+ clearCataloguePrint();const token=catalogueToken;
+ const active=()=>token===catalogueToken&&!!account&&$('catalogDialog').open;
+ const per=Number($('catalogFormat').value),sort=$('catalogSort').value,photos=$('catalogPhotos').checked;
+ $('catalogPrepare').disabled=true;$('catalogStatus').dataset.state='';$('catalogStatus').textContent='Préparation des fiches et des QR…';
+ try{
+  const pages=cataloguePages(catalogueParts,catalogueSelected,sort,per);await loadQR();if(!active())return;
+  const frag=document.createDocumentFragment(),date=new Date().toLocaleDateString('fr-BE');let done=0;
+  for(let i=0;i<pages.length;i++){
+   const page=catalogueEl('section','catalog-page');page.dataset.per=String(per);
+   const heading=catalogueEl('div','catalog-page-head');heading.append(catalogueEl('strong','','Catalogue · Pièces Stock'),catalogueEl('span','',date+' · '+(i+1)+'/'+pages.length));
+   const grid=catalogueEl('div','catalog-grid');
+   for(const p of pages[i]){
+    const card=await catalogueCard(p,photos);if(!active())return;grid.append(card);
+    $('catalogStatus').textContent='Préparation : '+(++done)+' / '+catalogueSelected.size+' références…';
+   }
+   page.append(heading,grid,catalogueEl('div','catalog-page-foot','Scanner avec Pièces Stock pour consulter le stock actuel.'));frag.append(page);
+  }
+  if(!active())return;
+  $('catalogPrint').replaceChildren(frag);$('catalogPrint').hidden=false;catalogueReady=true;$('catalogPrintBtn').disabled=false;
+  $('catalogStatus').dataset.state='ok';$('catalogStatus').textContent='Catalogue prêt : '+done+' référence(s), '+pages.length+' page(s). Cliquez sur Imprimer le catalogue.';
+ }catch(e){if(active()){$('catalogPrint').hidden=true;$('catalogPrint').replaceChildren();catalogueReady=false;$('catalogPrintBtn').disabled=true;$('catalogStatus').dataset.state='error';$('catalogStatus').textContent=e.message||'Préparation impossible.'}}
+ finally{if(active())$('catalogPrepare').disabled=false}
+}
+function printPreparedCatalogue(){
+ if(!account||!$('catalogDialog').open||!catalogueReady||$('catalogPrintBtn').disabled||$('catalogPrint').hidden)return;
+ if([...$('catalogPrint').querySelectorAll('img')].some(img=>!img.complete||!img.naturalWidth)){ $('catalogStatus').dataset.state='error';$('catalogStatus').textContent='Une image est indisponible. Préparez à nouveau le catalogue.';return}
+ window.print();
+}
+$('catalogOpen').onclick=openCatalogue;
+$('catalogAll').onclick=()=>{catalogueSelected=new Set(catalogueParts.map(p=>p.id));renderCatalogueList();invalidateCatalogue()};
+$('catalogNone').onclick=()=>{catalogueSelected.clear();renderCatalogueList();invalidateCatalogue()};
+for(const key of ['catalogFormat','catalogSort','catalogPhotos'])$(key).onchange=invalidateCatalogue;
+$('catalogPrepare').onclick=prepareCatalogue;$('catalogPrintBtn').onclick=printPreparedCatalogue;
+$('catalogDialog').addEventListener('close',()=>{clearCataloguePrint();catalogueParts=[];catalogueSelected.clear();$('catalogList').replaceChildren();$('catalogStatus').textContent=''});
+
 let scanConsensus={code:'',count:0,last:0},unknownCode='',scanHandling=false;
 function checkedCode(raw){const code=String(raw??'').trim();if(!code)return {error:'Saisissez un code avant de valider, ou utilisez Activer la caméra.'};if(code.length>500)return {error:'Code trop long (500 caractères maximum).'};if(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufffd\ufffe\uffff]/u.test(code))return {error:'Lecture incorrecte : caractères illisibles. Recentrez le code-barres et réessayez.'};return {code}}
 function resetConsensus(){scanConsensus={code:'',count:0,last:0}}
