@@ -645,7 +645,9 @@ $('inventoryCountForm').addEventListener('submit',async e=>{
 /* Inventaire partagé : suivi durable dans la même transaction que le stock. */
 function getActiveInventory(){return (db.inventories??[]).find(s=>s.status==='open')??null}
 function sharedMessage(message,ok=false){$('sharedStatus').textContent=message;$('sharedStatus').classList.toggle('success',ok)}
+let sharedExportBusy=false;
 function clearSharedInventoryUI(){
+ sharedExportBusy=false;$('sharedExport').disabled=false;$('sharedExportCsv').disabled=false;
  $('sharedSearch').value='';$('sharedFilter').value='pending';$('sharedReportChoice').replaceChildren();$('sharedRows').replaceChildren();$('sharedReportSummary').textContent='';sharedMessage('');
 }
 function inventoryDone(s){return new Map(s.entries.filter(e=>!e.reopened).map(e=>[e.partId,e]))}
@@ -657,6 +659,85 @@ function inventoryReportRows(s,parts){
  for(const p of pending)rows.push([s.name,s.status,p.ref,p.name,p.brand,p.location,'Non comptée',p.stock,'','','','','','','','',s.closed?.reason??'']);
  return rows;
 }
+// Read-only inventory export. Excel wall-clock serials in Europe/Brussels; UTC retained for audit.
+const inventoryReportStatus=s=>({open:'En cours',completed:'Terminé',stopped:'Arrêté incomplet'}[s]??'Inconnu');
+const inventoryExcelDateFormat='dd/mm/yyyy hh:mm:ss';
+function inventoryExcelDate(iso){
+ if(!iso)return null;
+ const d=new Date(iso);if(!Number.isFinite(d.getTime()))throw Error('Date d’inventaire invalide.');
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Brussels',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(d).map(x=>[x.type,x.value]));
+ return (Date.UTC(+p.year,+p.month-1,+p.day,+p.hour,+p.minute,+p.second,d.getUTCMilliseconds())-Date.UTC(1899,11,30))/86400000;
+}
+function inventoryReportData(s,parts){
+ const valid=s.entries.filter(e=>!e.reopened),counted=new Set(valid.map(e=>e.partId));
+ const pending=s.status==='open'?parts.filter(p=>!counted.has(p.id)):s.remaining;
+ function sum(rows,key){
+  const n=rows.reduce((a,e)=>a+e[key],0);
+  if(!Number.isSafeInteger(n)||Math.abs(n)>999999999999999)throw Error('Total trop élevé pour Excel.');
+  return n;
+ }
+ const current={before:sum(valid,'before'),actual:sum(valid,'actual'),delta:sum(valid,'delta')};
+ const corrections=s.entries.filter(e=>e.kind==='count'),newEntries=s.entries.filter(e=>e.kind==='new');
+ return {valid,pending,current,adjusted:corrections.filter(e=>e.delta!==0).length,reopened:s.entries.length-valid.length,correctionDelta:sum(corrections,'delta'),newUnits:sum(newEntries,'actual'),allDelta:sum(s.entries,'delta'),newCount:newEntries.length};
+}
+function inventoryReportWidths(rows,minimum,maximum){
+ return minimum.map((n,i)=>({wch:Math.max(n,Math.min(maximum[i]??48,rows.reduce((m,r)=>Math.max(m,String(r[i]??'').split('\n').reduce((a,b)=>Math.max(a,b.length),0)+2),n)))}));
+}
+function buildInventoryWorkbook(XLSX,s,parts,exportedAt){
+ const data=inventoryReportData(s,parts),status=inventoryReportStatus(s.status);
+ const rows=[['Inventaire','Statut','Référence','Désignation','Marque','Emplacement','Type','Stock avant / relevé','Quantité comptée','Écart','Compté par','Date / heure belge','Commentaire','Remis à compter par','Motif recomptage','Date recomptage (BE)','Motif arrêt','Comptage UTC','Recomptage UTC']];
+ for(const e of s.entries){
+  const kind=e.kind==='new'?'Nouvelle référence':'Comptage';
+  rows.push([s.name,status,String(e.ref),e.name,e.brand,e.location,e.reopened?kind+' — recomptage demandé':kind,e.before,e.actual,e.delta,e.actorName,inventoryExcelDate(e.at),e.note,e.reopened?.actorName??'',e.reopened?.reason??'',inventoryExcelDate(e.reopened?.at),s.closed?.reason??'',e.at,e.reopened?.at??'']);
+ }
+ for(const p of data.pending)rows.push([s.name,status,String(p.ref),p.name,p.brand,p.location,'Non comptée',p.stock,null,null,'',null,'','','',null,s.closed?.reason??'','','']);
+ const ws=XLSX.utils.aoa_to_sheet(rows),end=rows.length;
+ for(let n=2;n<=end;n++){
+  for(const col of ['L','P'])if(ws[col+n]?.t==='n')ws[col+n].z=inventoryExcelDateFormat;
+  if(ws['J'+n]?.t==='n')ws['J'+n].z='+0;-0;0';
+ }
+ ws['!autofilter']={ref:'A1:S'+end};
+ XLSX.utils.sheet_add_aoa(ws,[['','','','Totaux — derniers comptages validés','','','Hors recomptages et non comptées',data.current.before,data.current.actual,data.current.delta]],{origin:'A'+(end+2)});
+ ws['J'+(end+2)].z='+0;-0;0';
+ ws['!cols']=inventoryReportWidths(rows,[25,19,18,30,15,20,26,22,20,10,20,23,24,24,26,23,22,28,28],[48,24,45,58,27,42,45,26,24,12,35,25,60,35,60,25,50,31,31]);
+ const summary=[
+  ['Indicateur','Valeur','Précision'],
+  ['Inventaire',s.name],
+  ['Statut',status],
+  ['Ouvert par',s.opened.actorName],
+  ['Ouvert le (heure belge)',inventoryExcelDate(s.opened.at)],
+  ['Clôturé / arrêté par',s.closed?.actorName??''],
+  ['Clôturé / arrêté le (heure belge)',inventoryExcelDate(s.closed?.at)],
+  ['Motif arrêt',s.closed?.reason??''],
+  ['Rapport établi le (heure belge)',inventoryExcelDate(exportedAt)],
+  ['Références dans le périmètre',data.valid.length+data.pending.length],
+  ['Références comptées',data.valid.length],
+  ['Références non comptées',data.pending.length],
+  ['Progression',data.valid.length+data.pending.length?data.valid.length/(data.valid.length+data.pending.length):null],
+  ['Stock avant les derniers comptages',data.current.before,'Dernier comptage valide par référence ; hors non comptées.'],
+  ['Quantité des derniers comptages',data.current.actual,'Dernier comptage valide par référence ; ce n’est pas le stock actuel.'],
+  ['Écart des derniers comptages',data.current.delta,'Quantité comptée moins stock avant ce comptage.'],
+  ['Corrections de comptage enregistrées',data.adjusted,'Nombre de corrections non nulles, y compris les recomptages.'],
+  ['Comptages remis à compter',data.reopened,'Les anciens comptages restent visibles dans Comptages.'],
+  ['Nouvelles références enregistrées',data.newCount],
+  ['Écart cumulé des corrections',data.correctionDelta,'Toutes les corrections de comptage, hors créations.'],
+  ['Stock initial des nouvelles références',data.newUnits,'Quantités lors de leur création en inventaire.'],
+  ['Variation totale liée à l’inventaire',data.allDelta,'Corrections cumulées + stock initial des créations.'],
+  ['Fuseau horaire','Europe/Brussels','Les horodatages UTC d’origine sont conservés dans Comptages.'],
+  ['Lecture du rapport','Instantané','Les mouvements ordinaires ultérieurs ne modifient pas les comptages archivés.'],
+  ['Références non comptées','Sans correction','Le stock relevé est celui de l’export (inventaire ouvert) ou de l’arrêt incomplet.']
+ ];
+ const ss=XLSX.utils.aoa_to_sheet(summary);
+ for(const n of [5,7,9])if(ss['B'+n]?.t==='n')ss['B'+n].z=inventoryExcelDateFormat;
+ if(ss.B13?.t==='n')ss.B13.z='0%';
+ for(const n of [16,20,22])ss['B'+n].z='+0;-0;0';
+ ss['!cols']=[{wch:44},{wch:42},{wch:82}];
+ const book=XLSX.utils.book_new();
+ XLSX.utils.book_append_sheet(book,ss,'Synthèse');
+ XLSX.utils.book_append_sheet(book,ws,'Comptages');
+ return book;
+}
+
 function renderSharedInventory(){
  const s=getActiveInventory();$('sharedQuickNote').textContent=s?'Un inventaire partagé est en cours. Pour un comptage, utilisez son onglet.':'';
  if($('sharedInventory').hidden)return;
@@ -724,11 +805,30 @@ $('sharedStop').onclick=()=>{
  if(confirm('Confirmer l’arrêt incomplet ? Les références non comptées apparaîtront dans le rapport.'))void runShared({type:'inventory-stop',inventoryId:s.id,reason:reason.trim()},'Inventaire arrêté incomplet. Les comptages sont conservés.');
 };
 $('sharedReportChoice').onchange=updateSharedReportSummary;
-$('sharedExport').onclick=()=>{
- const s=(db.inventories??[]).find(x=>x.id===$('sharedReportChoice').value);
- if(!s||!readyShared())return;
- csv('inventaire-'+day()+'.csv',inventoryReportRows(s,db.parts));
-};
+async function exportInventoryReport(format){
+ const id=$('sharedReportChoice').value;
+ if(!id||sharedExportBusy||!readyShared())return;
+ const epoch=authEpoch,active=()=>epoch===authEpoch&&!!account&&!$('sharedInventory').hidden&&$('sharedReportChoice').value===id;
+ sharedExportBusy=true;$('sharedExport').disabled=true;$('sharedExportCsv').disabled=true;
+ sharedMessage('Préparation du rapport…',true);
+ try{
+  if(format==='xlsx')await loadExcelImport();
+  if(!active())return;
+  const snapshot=await requestApi('stock');if(!active())return;
+  const state=validate(snapshot.state),s=(state.inventories??[]).find(x=>x.id===id);
+  if(!s)throw Error('Inventaire indisponible. Actualisez la liste.');
+  const at=new Date().toISOString();
+  if(format==='xlsx'){
+   const book=buildInventoryWorkbook(window.XLSX,s,state.parts,at),bytes=window.XLSX.write(book,{bookType:'xlsx',type:'array',compression:true});
+   if(!active())return;
+   download('inventaire-'+day()+'.xlsx',bytes,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }else csv('inventaire-'+day()+'.csv',inventoryReportRows(s,state.parts));
+  sharedMessage('Rapport préparé. Aucun mouvement de stock créé.',true);
+ }catch(e){if(epoch!==authEpoch||!account)return;if(e.status===401)lockApp('Session expirée.');else if(active())sharedMessage(e.message||'Export impossible.')}
+ finally{if(epoch===authEpoch){sharedExportBusy=false;$('sharedExport').disabled=false;$('sharedExportCsv').disabled=false}}
+}
+$('sharedExport').onclick=()=>exportInventoryReport('xlsx');
+$('sharedExportCsv').onclick=()=>exportInventoryReport('csv');
 
 function showUsers(){
  const panel=$('usersList');panel.replaceChildren();

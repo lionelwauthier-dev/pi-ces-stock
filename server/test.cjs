@@ -383,3 +383,38 @@ test('inventaire partagé : sauvegarde et migration reprenable sur une base neuv
   change(dst,3,{type:'inventory-close',inventoryId:s},actor);assert.equal(snapshot(dst).state.inventories[0].status,'completed');
  }finally{src.close();dst.close();fs.rmSync(dir,{recursive:true,force:true})}
 });
+
+
+test('rapport inventaire XLSX : synthèse exacte, zéro, références texte, heure belge, recomptages et arrêt incomplet',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),XLSX=require('./vendor/xlsx.full.min.js');
+ const js=fs.readFileSync(path.join(__dirname,'web/app.js'),'utf8'),start=js.indexOf('const inventoryReportStatus='),end=js.indexOf('function renderSharedInventory(){');
+ assert.ok(start>=0&&end>start);const ctx=vm.createContext({});vm.runInContext(js.slice(start,end),ctx);
+ const winter='2026-12-12T20:56:57.755Z',summer='2026-07-12T20:56:57.000Z';
+ const person={actorId:'a',actorName:'Lionel',at:winter},identity={partId:'p1',ref:'00012',name:'=texte littéral',brand:'Test',location:'A01'};
+ const e={...identity,...person,kind:'count',before:6,actual:5,delta:-1,note:'@test',reopened:null};
+ const s={id:'i',name:'Test',status:'completed',opened:person,closed:{...person,reason:''},entries:[e,{...e,partId:'p2',ref:'00013',actorName:'Collègue test',before:5,actual:4,delta:-1},{...e,partId:'p3',ref:'00014',before:4,actual:4,delta:0},{...e,partId:'p4',ref:'00015',before:2,actual:2,delta:0},{...e,partId:'p5',ref:'00016',before:0,actual:0,delta:0}],remaining:[]};
+ const before=JSON.stringify(s),parts=[];
+ const read=book=>XLSX.read(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),{type:'buffer',cellNF:true,cellFormula:true,cellStyles:true});
+ const wb=read(ctx.buildInventoryWorkbook(XLSX,s,parts,winter)),ws=wb.Sheets.Comptages,ss=wb.Sheets['Synthèse'];
+ assert.deepEqual(wb.SheetNames,['Synthèse','Comptages']);
+ assert.equal(ws.B2.v,'Terminé');assert.equal(ws.C2.v,'00012');assert.equal(ws.C2.t,'s');assert.equal(ws.D2.v,'=texte littéral');assert.equal(ws.D2.f,undefined);assert.equal(ws.M2.f,undefined);
+ assert.equal(ws.H6.v,0);assert.equal(ws.I6.v,0);assert.equal(ws.J6.v,0);assert.equal(ws.K3.v,'Collègue test');
+ assert.equal(ws.H8.v,17);assert.equal(ws.I8.v,15);assert.equal(ws.J8.v,-2);
+ assert.equal(ss.B10.v,5);assert.equal(ss.B11.v,5);assert.equal(ss.B12.v,0);assert.equal(ss.B13.v,1);assert.equal(ss.B14.v,17);assert.equal(ss.B15.v,15);assert.equal(ss.B16.v,-2);assert.equal(ss.B17.v,2);assert.equal(ss.B20.v,-2);assert.equal(ss.B22.v,-2);
+ assert.equal(ws.L2.t,'n');assert.equal(ws.L2.z,'dd/mm/yyyy hh:mm:ss');assert.equal(ws.R2.v,winter);
+ const local=v=>new Date(Date.UTC(1899,11,30)+Math.round(v*86400000)).toISOString();
+ assert.equal(local(ws.L2.v),'2026-12-12T21:56:57.755Z');
+ assert.equal(local(ctx.inventoryExcelDate(summer)),'2026-07-12T22:56:57.000Z');
+ assert.equal(local(ctx.inventoryExcelDate('2026-12-31T23:30:00.000Z')),'2027-01-01T00:30:00.000Z');
+ assert.equal(ws['!autofilter'].ref,'A1:S6');assert.ok(ws['!cols'][3].width>20);assert.equal(JSON.stringify(s),before);
+ const reopened={...e,reopened:{...person,reason:'À vérifier'}},last={...e,before:5,actual:4,delta:-1,at:summer};
+ const fresh={...e,partId:'p6',ref:'00020',kind:'new',before:0,actual:3,delta:3};
+ const stopped={...s,status:'stopped',closed:{...person,reason:'Arrêt test'},entries:[reopened,last,fresh],remaining:[{...identity,partId:'pending',ref:'00021',stock:8}]};
+ const b=read(ctx.buildInventoryWorkbook(XLSX,stopped,[],winter)),w=b.Sheets.Comptages,summary=b.Sheets['Synthèse'];
+ assert.equal(summary.B3.v,'Arrêté incomplet');assert.equal(summary.B10.v,3);assert.equal(summary.B11.v,2);assert.equal(summary.B12.v,1);
+ assert.equal(summary.B14.v,5);assert.equal(summary.B15.v,7);assert.equal(summary.B16.v,2);assert.equal(summary.B18.v,1);
+ assert.equal(summary.B20.v,-2);assert.equal(summary.B21.v,3);assert.equal(summary.B22.v,1);
+ assert.equal(w.G2.v,'Comptage — recomptage demandé');assert.equal(w.O2.v,'À vérifier');assert.equal(w.S2.v,winter);assert.equal(w.G5.v,'Non comptée');assert.equal(w.H5.v,8);assert.equal(w.I5,undefined);assert.equal(w.J5,undefined);assert.equal(w.H7.v,5);
+ const opened={...stopped,status:'open',closed:null,remaining:[]},d=ctx.inventoryReportData(opened,[{...identity,id:'p1',stock:4},{...identity,id:'p6',stock:3},{...identity,id:'other',stock:9}]);
+ assert.equal(d.pending.length,1);assert.equal(d.pending[0].stock,9);
+});
