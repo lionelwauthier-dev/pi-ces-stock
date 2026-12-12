@@ -232,3 +232,35 @@ test('brouillon de commande, prix manquants, calcul exact et export XLSX',()=>{
  assert.equal(O.validQuantity(1000000000,{stock:1}),false);
  assert.equal(O.suggested({stock:1000000000,min:1000000000}),0);
 });
+
+
+test('impression QR : attendre le décodage, refuser une ancienne image, conserver pour réimpression',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ const js=fs.readFileSync(path.join(__dirname,'web/app.js'),'utf8');
+ const start=js.indexOf('function clearLabelPrint()'),end=js.indexOf('async function openLabel(pid)');
+ assert.ok(start>=0&&end>start);
+ let resolveDecode,rejectDecode,prints=0;
+ const els={
+  labelPrintBtn:{disabled:true},labelPrint:{hidden:true},labelDialog:{open:true},
+  labelStatus:{dataset:{},textContent:''},
+  labelPrintImg:{src:'',naturalWidth:900,naturalHeight:600,complete:true,removeAttribute(){this.src=''},decode(){return new Promise((resolve,reject)=>{resolveDecode=resolve;rejectDecode=reject})}}
+ };
+ const ctx=vm.createContext({$:k=>els[k],window:{print(){prints++}},labelToken:1,labelPng:'data:image/png;base64,first'});
+ vm.runInContext(js.slice(start,end),ctx);
+ const pending=ctx.prepareLabelPrint(ctx.labelPng,1);
+ ctx.printPreparedLabel();assert.equal(prints,0);assert.equal(els.labelPrintBtn.disabled,true);
+ resolveDecode();await pending;
+ assert.equal(els.labelPrint.hidden,false);assert.equal(els.labelPrintBtn.disabled,false);
+ ctx.printPreparedLabel();ctx.printPreparedLabel();assert.equal(prints,2);
+ ctx.clearLabelPrint();assert.equal(els.labelPrint.hidden,true);assert.equal(els.labelPrintImg.src,'');
+ const stale=ctx.prepareLabelPrint(ctx.labelPng,1);
+ ctx.labelToken=2;ctx.labelPng='data:image/png;base64,second';ctx.clearLabelPrint();resolveDecode();await stale;
+ assert.equal(els.labelPrintBtn.disabled,true);ctx.printPreparedLabel();assert.equal(prints,2);
+ const failed=ctx.prepareLabelPrint(ctx.labelPng,2);rejectDecode(Error('decode failed'));await failed;
+ assert.equal(els.labelPrintBtn.disabled,true);assert.equal(els.labelStatus.dataset.state,'error');
+ const next=ctx.prepareLabelPrint(ctx.labelPng,2);resolveDecode();await next;
+ els.labelPrintImg.src='old';ctx.printPreparedLabel();assert.equal(prints,2);
+ els.labelPrintImg.src=ctx.labelPng;ctx.printPreparedLabel();assert.equal(prints,3);
+ const html=fs.readFileSync(path.join(__dirname,'web/index.html'),'utf8');
+ assert.match(html,/#labelPrint:not\(\[hidden\]\)\{display:block!important;position:static;left:auto;top:auto;width:60mm;height:40mm/);
+});

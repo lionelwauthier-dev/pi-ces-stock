@@ -242,13 +242,38 @@ function fitLabelText(ctx,value,x,y,width,size,weight){const str=String(value??'
 function drawLabel(p,qr){const c=$('labelCanvas'),ctx=c.getContext('2d');if(!ctx)throw Error('Aperçu indisponible.');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#111';const count=qr.getModuleCount(),cell=Math.floor(445/(count+8)),side=(count+8)*cell;if(cell<3)throw Error('Identifiant trop long pour cette taille d’étiquette.');const left=24+Math.floor((445-side)/2),top=Math.floor((600-side)/2);for(let y=0;y<count;y++)for(let x=0;x<count;x++)if(qr.isDark(y,x))ctx.fillRect(left+(x+4)*cell,top+(y+4)*cell,cell,cell);ctx.strokeStyle='#d5d5d5';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(476,80);ctx.lineTo(476,520);ctx.stroke();ctx.fillStyle='#111';fitLabelText(ctx,'PIÈCES STOCK',500,118,375,26,'bold');fitLabelText(ctx,p.ref,500,206,375,42,'bold');fitLabelText(ctx,p.name,500,280,375,33,'bold');fitLabelText(ctx,[p.brand,p.model].filter(Boolean).join(' · '),500,342,375,27,'normal');fitLabelText(ctx,p.location,500,415,375,27,'normal');fitLabelText(ctx,'Scanner pour consulter le stock',500,505,375,21,'normal');return c.toDataURL('image/png')}
 function stockDisplay(p){return {number:String(p.stock),level:p.stock===0?'empty':p.stock<=p.min?'low':'ok',caption:p.stock===1?'Pièce en stock':'Pièces en stock',detail:p.stock===0?'Stock épuisé':p.stock<=p.min?'À commander · seuil '+p.min:'Stock disponible'}}
 function showStockResult(element,p){const data=stockDisplay(p),number=document.createElement('span'),copy=document.createElement('span'),detail=document.createElement('small');element.dataset.level=data.level;number.className='stock-result-number';number.textContent=data.number;copy.className='stock-result-copy';copy.textContent=data.caption;detail.textContent=data.detail;copy.appendChild(detail);element.replaceChildren(number,copy);element.hidden=false}
-async function openLabel(pid){const p=db.parts.find(x=>x.id===pid);if(!p)return;const token=++labelToken;labelPng='';labelRef=p.ref;labelPartId=p.id;showStockResult($('labelStock'),p);$('labelTest').disabled=true;$('labelTest').textContent='Tester le QR';$('labelStatus').dataset.state='';$('labelCanvas').hidden=true;$('labelDownload').disabled=true;$('labelPrintBtn').disabled=true;$('labelStatus').textContent='Préparation de l’étiquette…';$('labelDialog').showModal();try{const payload=qrPayload(p);await loadQR();if(token!==labelToken||!$('labelDialog').open)return;const qr=window.qrcode(0,'M');qr.addData(payload,'Byte');qr.make();labelPng=drawLabel(p,qr);$('labelCanvas').hidden=false;$('labelStatus').textContent='Étiquette prête — '+p.ref;$('labelDownload').disabled=false;$('labelPrintBtn').disabled=false;$('labelTest').disabled=false}catch(e){if(token===labelToken&&$('labelDialog').open){$('labelStatus').dataset.state='error';$('labelStatus').textContent=e.message}}}
-$('labelDialog').addEventListener('close',()=>{labelToken++;labelPng='';labelPartId='';$('labelPrint').hidden=true});
+function clearLabelPrint(){
+ $('labelPrintBtn').disabled=true;$('labelPrint').hidden=true;$('labelPrintImg').removeAttribute('src');
+}
+async function prepareLabelPrint(png,token){
+ const image=$('labelPrintImg');
+ image.src=png;
+ try{
+  await image.decode();
+  if(token!==labelToken||!$('labelDialog').open)return;
+  if(image.naturalWidth!==900||image.naturalHeight!==600||image.src!==png)throw Error('Image non valide.');
+  $('labelPrint').hidden=false;
+  $('labelPrintBtn').disabled=false;
+ }catch(e){
+  if(token!==labelToken||!$('labelDialog').open)return;
+  clearLabelPrint();
+  $('labelStatus').dataset.state='error';
+  $('labelStatus').textContent='Impression indisponible. Téléchargez le PNG ou rouvrez l’étiquette.';
+ }
+}
+function printPreparedLabel(){
+ const image=$('labelPrintImg');
+ if(!labelPng||!$('labelDialog').open||$('labelPrintBtn').disabled||$('labelPrint').hidden||image.src!==labelPng||!image.complete||image.naturalWidth!==900||image.naturalHeight!==600)return;
+ // The image was decoded before enabling the print button.
+ // Keep it available until the dialog closes, including after print preview.
+ window.print();
+}
+async function openLabel(pid){const p=db.parts.find(x=>x.id===pid);if(!p)return;const token=++labelToken;labelPng='';clearLabelPrint();labelRef=p.ref;labelPartId=p.id;showStockResult($('labelStock'),p);$('labelTest').disabled=true;$('labelTest').textContent='Tester le QR';$('labelStatus').dataset.state='';$('labelCanvas').hidden=true;$('labelDownload').disabled=true;$('labelPrintBtn').disabled=true;$('labelStatus').textContent='Préparation de l’étiquette…';$('labelDialog').showModal();try{const payload=qrPayload(p);await loadQR();if(token!==labelToken||!$('labelDialog').open)return;const qr=window.qrcode(0,'M');qr.addData(payload,'Byte');qr.make();labelPng=drawLabel(p,qr);$('labelCanvas').hidden=false;$('labelStatus').textContent='Étiquette prête — '+p.ref;$('labelDownload').disabled=false;$('labelTest').disabled=false;void prepareLabelPrint(labelPng,token)}catch(e){if(token===labelToken&&$('labelDialog').open){$('labelStatus').dataset.state='error';$('labelStatus').textContent=e.message}}}
+$('labelDialog').addEventListener('close',()=>{labelToken++;labelPng='';labelPartId='';clearLabelPrint()});
 function labelImageBytes(){return Uint8Array.from(atob(labelPng.split(',')[1]),ch=>ch.charCodeAt(0))}
 $('labelTest').onclick=async()=>{if(!labelPng)return;const token=labelToken,pid=labelPartId;$('labelTest').disabled=true;$('labelStatus').dataset.state='';$('labelTest').textContent='Vérification…';$('labelStatus').textContent='Vérification du QR sur l’image générée…';try{const file=new Blob([labelImageBytes()],{type:'image/png'});const code=await decodePhotoQR(file,()=>token===labelToken&&$('labelDialog').open);if(token!==labelToken||!$('labelDialog').open)return;const p=lookupScannedPart(code,db.parts);if(!p||p.id!==pid||code!==qrPayload(p))throw Error('Le QR ne correspond pas à cette fiche. Ne pas imprimer.');$('labelStatus').dataset.state='ok';$('labelStatus').textContent='✓ QR vérifié : '+p.ref;$('labelTest').textContent='✓ QR vérifié';showStockResult($('labelStock'),p)}catch(e){if(token===labelToken&&$('labelDialog').open){$('labelStatus').dataset.state='error';$('labelStatus').textContent='Vérification impossible : '+e.message;$('labelTest').textContent='Retester le QR'}}finally{if(token===labelToken&&$('labelDialog').open)$('labelTest').disabled=false}};
 $('labelDownload').onclick=()=>{if(!labelPng)return;const bytes=labelImageBytes();const safe=labelRef.replace(/[^A-Za-z0-9._-]/g,'-').slice(0,80)||'piece';download('etiquette-'+safe+'.png',bytes,'image/png')};
-$('labelPrintBtn').onclick=()=>{if(!labelPng)return;$('labelPrintImg').src=labelPng;$('labelPrint').hidden=false;window.print()};
-window.addEventListener('afterprint',()=>{$('labelPrint').hidden=true});
+$('labelPrintBtn').onclick=printPreparedLabel;
 let scanConsensus={code:'',count:0,last:0},unknownCode='',scanHandling=false;
 function checkedCode(raw){const code=String(raw??'').trim();if(!code)return {error:'Saisissez un code avant de valider, ou utilisez Activer la caméra.'};if(code.length>500)return {error:'Code trop long (500 caractères maximum).'};if(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufffd\ufffe\uffff]/u.test(code))return {error:'Lecture incorrecte : caractères illisibles. Recentrez le code-barres et réessayez.'};return {code}}
 function resetConsensus(){scanConsensus={code:'',count:0,last:0}}
