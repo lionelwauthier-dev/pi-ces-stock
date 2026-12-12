@@ -2,7 +2,7 @@
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {StockError,empty,apply}=require('./domain.cjs');
-const {makeBackupStore}=require('./backups.cjs');
+const {makeBackupStore,migrateFresh}=require('./backups.cjs');
 const SESSION=8*3600*1000,BODY_MAX=24*1024*1024;
 const hash=t=>crypto.createHash('sha256').update(t).digest('hex');
 function openDb(file){
@@ -179,6 +179,11 @@ if(require.main===module){
  const db=openDb(file),[action,role,login,name]=process.argv.slice(2);
  if(action==='create-user'){
   try{const password=fs.readFileSync(0,'utf8').replace(/\r?\n$/,'');console.log('Compte créé : '+createUser(db,{role,login,name,password}).login)}finally{db.close()}
+ }else if(action==='import-backup'){
+  try{
+   if(!role||!login)throw Error('Usage : import-backup FICHIER SHA256');
+   console.log(JSON.stringify(migrateFresh(db,role,login)));
+  }finally{db.close()}
  }else if(action==='serve'){
   const origin=process.env.PIECES_ORIGIN||'http://127.0.0.1:8080',port=Number(process.env.PORT||8080);
   const backupStore=makeBackupStore(db,process.env.PIECES_BACKUP_DIR||path.join(path.dirname(file),'backups'));
@@ -187,6 +192,6 @@ if(require.main===module){
   if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT invalide.');
   server.listen(port,bind,()=>{console.log('API Pièces Stock : '+bind+':'+port);backupStore.start()});
   for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{backupStore.stop();server.close(()=>{db.close();process.exit(0)})});
- }else{db.close();console.error('Usage : node server/app.cjs serve | create-user ROLE LOGIN NOM (mot de passe sur stdin)');process.exitCode=1}
+ }else{db.close();console.error('Usage : node server/app.cjs serve | create-user ROLE LOGIN NOM (mot de passe sur stdin) | import-backup FICHIER SHA256');process.exitCode=1}
 }
 module.exports={openDb,snapshot,change,createUser,authenticate,makeServer};

@@ -116,3 +116,30 @@ test('sauvegarde complète, rétention, droits, vérification et restauration',a
   const safetyDb=new DatabaseSync(store.checked(result.safety).file,{readOnly:true});try{assert.equal(JSON.parse(safetyDb.prepare('SELECT payload FROM stock WHERE id=1').get().payload).parts[0].stock,3)}finally{safetyDb.close()}
  }finally{await new Promise(resolve=>server.close(resolve));db.close();fs.rmSync(dir,{recursive:true,force:true})}
 });
+
+test('migration vers une base vierge : empreinte, comptes et refus d écrasement',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {makeBackupStore,migrateFresh}=require('./backups.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pieces-migration-'));
+ const src=openDb(':memory:'),dst=openDb(':memory:'),occupied=openDb(':memory:');
+ try{
+  const pwd='migration-test-password-123',actor=createUser(src,{login:'admin-test',name:'Admin test',role:'admin',password:pwd});
+  const col=createUser(src,{login:'col-test',name:'Collègue test',role:'collaborator',password:pwd});
+  src.prepare('UPDATE users SET active=0 WHERE id=?').run(col.id);
+  const c=change(src,0,{type:'create',part},actor);
+  const store=makeBackupStore(src,dir),saved=store.create('manual'),file=store.checked(saved.name).file;
+  assert.throws(()=>migrateFresh(dst,file,'0'.repeat(64)),e=>e.status===409);
+  assert.equal(snapshot(dst).revision,0);assert.equal(dst.prepare('SELECT count(*) AS n FROM users').get().n,0);
+  createUser(occupied,{login:'other-admin',name:'Autre admin',role:'admin',password:pwd});
+  assert.throws(()=>migrateFresh(occupied,file,saved.sha256),e=>e.status===409);
+  assert.ok(authenticate(occupied,'other-admin',pwd));
+  const out=migrateFresh(dst,file,saved.sha256);assert.equal(out.users,2);assert.equal(out.parts,1);
+  assert.deepEqual(snapshot(dst),snapshot(src));assert.equal(snapshot(dst).state.parts[0].id,c.result.id);
+  assert.equal(authenticate(dst,'admin-test',pwd).id,actor.id);assert.equal(authenticate(dst,'col-test',pwd),null);
+  assert.equal(dst.prepare('SELECT count(*) AS n FROM sessions').get().n,0);
+  assert.throws(()=>migrateFresh(dst,file,saved.sha256),e=>e.status===409);
+  assert.deepEqual(snapshot(dst),snapshot(src));
+  store.start();store.stop();
+  if(store.status().local)assert.ok(['ok','error'].includes(store.status().local.state));
+ }finally{src.close();dst.close();occupied.close();fs.rmSync(dir,{recursive:true,force:true})}
+});

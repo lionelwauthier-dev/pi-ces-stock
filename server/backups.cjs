@@ -45,6 +45,31 @@ function verifyDb(db){
  if(db.prepare('SELECT count(*) AS n FROM sessions').get().n||db.prepare('SELECT count(*) AS n FROM login_limits').get().n)error('La sauvegarde contient des sessions ou données temporaires.');
  return {revision:r.revision,payload:r.payload,parts:d.parts.length,moves:d.moves.length,users:db.prepare('SELECT count(*) AS n FROM users').get().n};
 }
+// Trusted backup from a Pièces Stock instance. Technical operator only.
+function migrateFresh(db,file,digest){
+ if(typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))error('Empreinte SHA-256 requise.');
+ if(!fs.lstatSync(file).isFile())error('Fichier invalide.');
+ if(['-wal','-shm','-journal'].some(s=>fs.existsSync(file+s)))error('La source doit être une sauvegarde autonome, pas une base active.');
+ if(checksum(file)!==digest)error('Empreinte de sauvegarde incorrecte.',409);
+ const source=new DatabaseSync(file,{readOnly:true});
+ try{
+  const data=verifyDb(source);
+  db.exec('BEGIN IMMEDIATE');
+  try{
+   const r=db.prepare('SELECT revision,payload FROM stock WHERE id=1').get(),state=JSON.parse(r.payload);
+   if(r.revision!==0||state.parts.length||state.moves.length||db.prepare('SELECT count(*) AS n FROM users').get().n||db.prepare('SELECT count(*) AS n FROM audit').get().n)error('Migration refusée : la base de destination doit être entièrement vierge.',409);
+   db.prepare('UPDATE stock SET revision=?,payload=? WHERE id=1').run(data.revision,data.payload);
+   const iu=db.prepare('INSERT INTO users(id,login,name,role,salt,password,active) VALUES(?,?,?,?,?,?,?)');
+   for(const u of source.prepare('SELECT id,login,name,role,salt,password,active FROM users').iterate())iu.run(u.id,u.login,u.name,u.role,u.salt,u.password,u.active);
+   const ia=db.prepare('INSERT INTO audit(seq,revision,actor_id,at,payload) VALUES(?,?,?,?,?)');
+   for(const a of source.prepare('SELECT seq,revision,actor_id,at,payload FROM audit ORDER BY seq').iterate())ia.run(a.seq,a.revision,a.actor_id,a.at,a.payload);
+   db.exec('DELETE FROM sessions; DELETE FROM login_limits;');
+   if(checksum(file)!==digest||['-wal','-shm','-journal'].some(s=>fs.existsSync(file+s)))error('La source a changé pendant la migration.',409);
+   db.exec('COMMIT');
+   return {ok:true,revision:data.revision,parts:data.parts,moves:data.moves,users:data.users};
+  }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
+ }finally{source.close()}
+}
 function retention(names,date){
  const {day,month}=localTime(date),cut=new Date(day+'T00:00:00Z');cut.setUTCDate(cut.getUTCDate()-29);
  const m=new Date(month+'-01T00:00:00Z');m.setUTCMonth(m.getUTCMonth()-11);
@@ -53,6 +78,9 @@ function retention(names,date){
 }
 function makeBackupStore(db,dir,{clock=()=>new Date()}={}){
  let lastError='',timer=null;
+ const statusPath=path.join(dir,'status-local.json'),nasStatusPath=path.join(dir,'status-nas.json');
+ function readStatus(file){try{const x=JSON.parse(fs.readFileSync(file,'utf8'));return x&&typeof x==='object'&&!Array.isArray(x)?x:null}catch(e){return e.code==='ENOENT'?null:{state:'error',message:'État illisible.'}}}
+ function saveStatus(file,value){ensure();const tmp=file+'.tmp-'+crypto.randomBytes(8).toString('hex');try{fs.writeFileSync(tmp,JSON.stringify(value)+'\n',{mode:0o600,flag:'wx'});fs.renameSync(tmp,file)}finally{try{fs.unlinkSync(tmp)}catch(e){if(e.code!=='ENOENT')console.error('Nettoyage état incomplet.')}}}
  function ensure(){fs.mkdirSync(dir,{recursive:true,mode:0o700});if(process.platform!=='win32')fs.chmodSync(dir,0o700)}
  function full(name){if(typeof name!=='string'||!NAME.test(name))error('Nom de sauvegarde invalide.');return path.join(dir,name)}
  function exists(name){const f=full(name);return fs.existsSync(f)&&fs.existsSync(f+'.sha256')}
@@ -82,7 +110,7 @@ function makeBackupStore(db,dir,{clock=()=>new Date()}={}){
    db.prepare('VACUUM INTO ?').run(tmp);privateFile(tmp);
    const copy=new DatabaseSync(tmp);
    try{copy.exec('PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON; DELETE FROM sessions; DELETE FROM login_limits; VACUUM;');verifyDb(copy)}finally{copy.close()}
-   const result=seal(tmp,name);lastError='';return result;
+   return seal(tmp,name);
   }finally{cleanupTemp(tmp)}
  }
  function list(){
@@ -100,7 +128,25 @@ function makeBackupStore(db,dir,{clock=()=>new Date()}={}){
   for(const name of retention(list().map(x=>x.name),date)){fs.unlinkSync(full(name));fs.unlinkSync(full(name)+'.sha256')}
   lastError='';return true;
  }
- function tick(){try{scheduled()}catch(e){lastError='La dernière sauvegarde automatique a échoué. Vérifiez le stockage du serveur.';console.error('Sauvegarde automatique échouée : '+e.message)}}
+ function tick(){
+  const local=localTime(clock());
+  if(local.hour<2)return;
+  const previous=readStatus(statusPath);
+  try{
+   if(scheduled()){
+    // Check existing daily/monthly backup hashes when recording a new day's result.
+    if(previous?.state!=='ok'||previous.day!==local.day){
+     checked('daily-'+local.day+'.sqlite');checked('monthly-'+local.month+'.sqlite');
+     saveStatus(statusPath,{state:'ok',day:local.day,at:clock().toISOString(),message:'Sauvegardes quotidienne et mensuelle vérifiées.'});
+    }
+    lastError='';
+   }
+  }catch(e){
+   lastError='La dernière sauvegarde automatique a échoué. Vérifiez le stockage du serveur.';
+   if(previous?.state!=='error'||previous.day!==local.day)try{saveStatus(statusPath,{state:'error',day:local.day,at:clock().toISOString(),message:lastError})}catch{}
+   console.error('Sauvegarde automatique échouée : '+e.message);
+  }
+ }
  function start(){if(timer)return;timer=setInterval(tick,60000);timer.unref();tick()}
  function stop(){if(timer)clearInterval(timer);timer=null}
  function restore(name,actor,verifyAdmin){
@@ -128,7 +174,7 @@ function makeBackupStore(db,dir,{clock=()=>new Date()}={}){
    }catch(e){try{db.exec('ROLLBACK')}catch{}throw e}
   }finally{source.close()}
  }
- function status(){return {backups:list(),schedule:'02:00 Europe/Brussels',lastError,retention:{daily:30,monthly:12,manual:30,safety:30}}}
+ function status(){const backups=list();return {backups,schedule:'02:00 Europe/Brussels',lastError,local:readStatus(statusPath),nas:readStatus(nasStatusPath),retention:{daily:30,monthly:12,manual:30,safety:30}}}
  return {create,list,checked,scheduled,start,stop,restore,status};
 }
-module.exports={makeBackupStore,localTime,retention,verifyDb,checksum};
+module.exports={makeBackupStore,localTime,retention,verifyDb,checksum,migrateFresh};
