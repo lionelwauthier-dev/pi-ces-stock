@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {StockError}=require('./domain.cjs');
+const {StockError,validateInventories}=require('./domain.cjs');
 const {validTarget}=require('./web/orders.js');
 const NAME=/^(?:daily-\d{4}-\d{2}-\d{2}|monthly-\d{4}-\d{2}|(?:manual|safety)-\d{8}T\d{9}Z-[a-f0-9]{12})\.sqlite$/;
 const error=(msg,status=400)=>{throw new StockError(msg,status)};
@@ -38,6 +38,7 @@ function verifyDb(db){
   mids.add(m.id);if(ids.has(m.partId))ids.set(m.partId,ids.get(m.partId)+m.delta);
  }
  if(d.parts.some(p=>ids.get(p.id)!==p.stock))error('Quantités incohérentes dans la sauvegarde.');
+ validateInventories(d);
  let admins=0;
  for(const u of db.prepare('SELECT id,login,name,role,active,salt,password FROM users').iterate()){
   if(typeof u.id!=='string'||!u.id||!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(u.login)||typeof u.name!=='string'||!u.name.trim()||!['admin','collaborator'].includes(u.role)||![0,1].includes(u.active)||!/^[a-f0-9]{48}$/.test(u.salt)||!/^[a-f0-9]{128}$/.test(u.password))error('Compte invalide dans la sauvegarde.');

@@ -310,3 +310,76 @@ test('catalogue A4 : QR réel décodable, même identité, zone blanche de quatr
  assert.ok(Number.isInteger(cell));assert.equal(pixels[0],255);
  assert.equal(pixels[((4*cell)*canvas.width+4*cell)*4],0);
 });
+
+
+test('inventaire partagé : reprise, droits, concurrence, zéro, clôture complète et recomptage explicite',()=>{
+ const db=openDb(':memory:');
+ try{
+  const c=change(db,0,{type:'create',part},admin),p=c.result.id;
+  const z=change(db,1,{type:'create',part:{...part,ref:'ZERO',barcode:'',stock:0}},col),zero=z.result.id;
+  assert.throws(()=>change(db,2,{type:'inventory-open',name:'Test'},col),e=>e.status===403);
+  const s=change(db,2,{type:'inventory-open',name:'Test'},admin).result.inventoryId;
+  assert.throws(()=>change(db,3,{type:'inventory-open',name:'Deux'},admin),e=>e.status===409);
+  assert.throws(()=>change(db,3,{type:'delete',partId:zero},admin),e=>e.status===409);
+  assert.throws(()=>change(db,3,{type:'count',partId:p,expectedStock:5,actual:4},col),e=>e.status===409);
+  const count={type:'inventory-count',inventoryId:s,partId:p,expectedStock:5,actual:4,note:'Bac A'};
+  change(db,3,count,col);
+  assert.throws(()=>change(db,3,count,admin),e=>e.status===409);
+  assert.throws(()=>change(db,4,{...count,expectedStock:4},admin),e=>e.status===409);
+  assert.equal(snapshot(db).state.parts[0].stock,4);
+  assert.throws(()=>change(db,4,{type:'inventory-close',inventoryId:s},admin),e=>e.status===409);
+  assert.throws(()=>change(db,4,{type:'inventory-reopen',inventoryId:s,partId:p,reason:'Test'},col),e=>e.status===403);
+  change(db,4,{type:'inventory-reopen',inventoryId:s,partId:p,reason:'Erreur de comptage'},admin);
+  assert.equal(snapshot(db).state.parts[0].stock,4);
+  change(db,5,{type:'move',partId:p,delta:-1},col);
+  assert.throws(()=>change(db,6,{...count,expectedStock:4},admin),e=>e.status===409);
+  change(db,6,{...count,expectedStock:3,actual:3},admin);
+  change(db,7,{...count,partId:zero,expectedStock:0,actual:0},col);
+  assert.throws(()=>change(db,8,{type:'inventory-close',inventoryId:s},col),e=>e.status===403);
+  change(db,8,{type:'inventory-close',inventoryId:s},admin);
+  const state=snapshot(db).state,inv=state.inventories[0];
+  assert.equal(inv.status,'completed');assert.equal(inv.entries.length,3);assert.equal(inv.entries[0].actorName,col.name);
+  assert.equal(inv.entries[0].reopened.reason,'Erreur de comptage');assert.equal(inv.entries[2].actual,0);
+  assert.equal(state.moves.length,3);assert.equal(state.parts[0].stock,3);
+  assert.throws(()=>change(db,9,{...count,expectedStock:3},col),e=>e.status===409);
+  const next=change(db,9,{type:'inventory-open',name:'Suivant'},admin).result.inventoryId;assert.notEqual(s,next);
+  assert.equal(snapshot(db).state.inventories.length,2);
+ }finally{db.close()}
+});
+
+test('inventaire partagé : création atomique, références ajoutées, arrêt incomplet sans mise à zéro',()=>{
+ const db=openDb(':memory:');
+ try{
+  const s=change(db,0,{type:'inventory-open',name:'Premier inventaire'},admin).result.inventoryId;
+  const p=change(db,1,{type:'inventory-create',inventoryId:s,part:{...part,purchase:null}},col).result;
+  assert.equal(p.stock,5);assert.equal(snapshot(db).state.inventories[0].entries[0].kind,'new');
+  assert.throws(()=>change(db,2,{type:'inventory-create',inventoryId:s,part},col),e=>e.status===409);
+  const c=change(db,2,{type:'create',part:{...part,ref:'P2',barcode:'',stock:8}},admin);
+  assert.throws(()=>change(db,3,{type:'inventory-close',inventoryId:s},admin),e=>e.status===409);
+  assert.throws(()=>change(db,3,{type:'inventory-stop',inventoryId:s,reason:''},admin),e=>e.status===400);
+  change(db,3,{type:'inventory-stop',inventoryId:s,reason:'Fin de test'},admin);
+  let state=snapshot(db).state;assert.equal(state.inventories[0].status,'stopped');assert.equal(state.inventories[0].remaining[0].partId,c.result.id);assert.equal(state.parts[1].stock,8);
+  assert.throws(()=>change(db,4,{type:'inventory-create',inventoryId:s,part:{...part,ref:'P3',barcode:''}},col),e=>e.status===409);
+  change(db,4,{type:'move',partId:p.id,delta:-1},col);assert.equal(snapshot(db).state.parts[0].stock,4);
+  const {validateInventories}=require('./domain.cjs');
+  state=JSON.parse(JSON.stringify(state));state.inventories[0].entries[0].delta=999;assert.throws(()=>validateInventories(state),/invalide/);
+ }finally{db.close()}
+});
+
+test('inventaire partagé : sauvegarde et migration reprenable sur une base neuve',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {makeBackupStore,migrateFresh}=require('./backups.cjs');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pieces-inventory-')),src=openDb(':memory:'),dst=openDb(':memory:');
+ try{
+  const actor=createUser(src,{login:'admin-inv',name:'Admin inventaire',role:'admin',password:'inventory-test-password-123'});
+  const p=change(src,0,{type:'create',part},actor).result;
+  const s=change(src,1,{type:'inventory-open',name:'À reprendre'},actor).result.inventoryId;
+  change(src,2,{type:'inventory-count',inventoryId:s,partId:p.id,expectedStock:5,actual:6},actor);
+  const store=makeBackupStore(src,dir),saved=store.create('manual');
+  migrateFresh(dst,store.checked(saved.name).file,saved.sha256);
+  assert.deepEqual(snapshot(dst),snapshot(src));
+  assert.equal(snapshot(dst).state.inventories[0].status,'open');
+  assert.throws(()=>change(dst,3,{type:'inventory-count',inventoryId:s,partId:p.id,expectedStock:6,actual:7},actor),e=>e.status===409);
+  change(dst,3,{type:'inventory-close',inventoryId:s},actor);assert.equal(snapshot(dst).state.inventories[0].status,'completed');
+ }finally{src.close();dst.close();fs.rmSync(dir,{recursive:true,force:true})}
+});
