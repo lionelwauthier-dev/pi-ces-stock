@@ -21,3 +21,8 @@ Sauvegardes SQLite complètes vérifiées, empreinte SHA-256, volume Docker dist
 ## Version 2.3-test
 
 Migration de confiance vers une base neuve via la commande import-backup et vérification SHA-256 (voir MIGRATION-NAS.md). Suivi de la dernière vérification des sauvegardes locales et de la dernière copie NAS dans l'interface. Script NAS à configurer et tester avec le matériel réel ; aucun montage ni planification activés par défaut. Les mouvements en conflit proposent une actualisation directe du stock dans leur formulaire sans rejouer automatiquement l'opération. Les autres formulaires conservent la procédure de fermeture et actualisation. Tests Node/Docker à exécuter avant déploiement.
+
+
+## Version 2.4-test
+
+Bibliothèques du navigateur préparées localement (versions figées), sans CDN à l'exécution ; le code applicatif est servi séparément et la CSP interdit les scripts inline. Confirmation d'actualisation en vert si le stock suffit. Connexions limitées à six tentatives par identifiant sur 15 minutes et soixante tentatives globales (y compris les réussites) ; une réussite remet à zéro le compteur de l'identifiant. Aucun en-tête X-Forwarded-For n'est utilisé pour les décisions. Voir INSTALLATION-2.4.md pour préparation, validation et migration isolée. Aucun changement de schéma SQLite. Le NAS reste à configurer et tester.

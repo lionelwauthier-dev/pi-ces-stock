@@ -143,3 +143,41 @@ test('migration vers une base vierge : empreinte, comptes et refus d écrasement
   if(store.status().local)assert.ok(['ok','error'].includes(store.status().local.state));
  }finally{src.close();dst.close();occupied.close();fs.rmSync(dir,{recursive:true,force:true})}
 });
+
+test('protection connexions : compte, budget global, proxy et réussite',async()=>{
+ const db=openDb(':memory:'),pwd='rate-test-password-123';
+ createUser(db,{login:'admin-test',name:'Admin test',role:'admin',password:pwd});
+ createUser(db,{login:'col-test',name:'Col test',role:'collaborator',password:pwd});
+ const origin='http://127.0.0.1:8080',server=makeServer(db,{origin,allowHttpLocal:true});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ const sign=(login,password,n=1)=>fetch(base+'/api/login',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Forwarded-For':'192.0.2.'+n},body:JSON.stringify({login,password})});
+ try{
+  for(let i=0;i<6;i++)assert.equal((await sign('ADMIN-TEST','incorrect',i+1)).status,401);
+  const blocked=await sign('admin-test',pwd,99);assert.equal(blocked.status,429);assert.equal(blocked.headers.get('retry-after'),'900');
+  for(let i=0;i<3;i++)assert.equal((await sign('col-test',pwd)).status,200);
+  db.prepare('UPDATE login_limits SET since=?').run(Date.now()-16*60*1000);
+  assert.equal((await sign('admin-test',pwd)).status,200);
+  db.prepare("UPDATE login_limits SET attempts=60 WHERE key='login-global'").run();
+  assert.equal((await sign('col-test',pwd)).status,429);
+ }finally{await new Promise(resolve=>server.close(resolve));db.close()}
+});
+
+test('bibliothèques locales et politique de sécurité sans CDN ni script inline',async()=>{
+ const {check,specs}=require('./vendor.cjs');
+ check();
+ const db=openDb(':memory:'),origin='http://127.0.0.1:8080',server=makeServer(db,{origin,allowHttpLocal:true});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ try{
+  const page=await fetch(base+'/'),html=await page.text();
+  assert.equal(page.status,200);assert.match(html,/<script src="\/app\.js"><\/script>/);
+  assert.doesNotMatch(html,/<script>/);
+  const csp=page.headers.get('content-security-policy');
+  assert.match(csp,/script-src 'self';/);assert.doesNotMatch(csp,/https:\/\/cdn/);
+  const script=await fetch(base+'/app.js'),js=await script.text();assert.equal(script.status,200);assert.match(script.headers.get('content-type'),/javascript/);assert.doesNotMatch(js,/https:\/\/(?:cdn\.jsdelivr|cdnjs\.cloudflare|cdn\.sheetjs)/);
+  for(const s of specs){assert.ok(js.includes('/vendor/'+s.out));const r=await fetch(base+'/vendor/'+s.out);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/javascript/);assert.ok((await r.arrayBuffer()).byteLength>1024)}
+  assert.equal((await fetch(base+'/vendor/notices.txt')).status,200);
+  assert.equal((await fetch(base+'/vendor/package-lock.json')).status,401);
+ }finally{await new Promise(resolve=>server.close(resolve));db.close()}
+});

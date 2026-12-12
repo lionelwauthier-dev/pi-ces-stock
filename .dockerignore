@@ -10,3 +10,9 @@
 !server/web/index.html
 !logo-pieces-stock.svg
 !apple-touch-icon.png
+
+!server/vendor.cjs
+!server/test-migration.cjs
+!server/web/app.js
+!server/vendor/
+!server/vendor/**

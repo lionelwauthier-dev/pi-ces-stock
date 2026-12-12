@@ -81,14 +81,14 @@ function newSession(db,user){const token=crypto.randomBytes(32).toString('base64
 function token(req){return /(?:^|;\s*)pieces_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie??'')?.[1]??''}
 function sessionUser(db,req){const t=token(req);if(!t)return null;const u=db.prepare('SELECT u.id,u.login,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1').get(hash(t),Date.now());return u?publicUser(u):null}
 function logout(db,req){const t=token(req);if(t)db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(t))}
-function limitLogin(db,key){
+function limitLogin(db,key,max=12){
  const t=Date.now();db.prepare('DELETE FROM login_limits WHERE since<?').run(t-15*60*1000);
- const r=db.prepare('SELECT attempts FROM login_limits WHERE key=?').get(key);if(r&&r.attempts>=12)throw new StockError('Trop de tentatives. Réessayez ultérieurement.',429);
+ const r=db.prepare('SELECT attempts FROM login_limits WHERE key=?').get(key);if(r&&r.attempts>=max)throw new StockError('Trop de tentatives. Réessayez ultérieurement.',429);
  db.prepare('INSERT INTO login_limits VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1').run(key,t);
 }
-function readJson(req){
+function readJson(req,maxBytes=BODY_MAX){
  if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))return Promise.reject(new StockError('JSON requis.',415));
- return new Promise((resolve,reject)=>{let size=0,chunks=[],failed=false;req.on('data',c=>{if(failed)return;size+=c.length;if(size>BODY_MAX){failed=true;chunks=[];reject(new StockError('Requête trop volumineuse.',413));return}chunks.push(c)});req.on('end',()=>{if(failed)return;try{const o=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!o||typeof o!=='object'||Array.isArray(o))throw Error();resolve(o)}catch{reject(new StockError('JSON invalide.',400))}});req.on('error',reject);req.on('aborted',()=>reject(new StockError('Requête interrompue.',400)))})
+ return new Promise((resolve,reject)=>{let size=0,chunks=[],failed=false;req.on('data',c=>{if(failed)return;size+=c.length;if(size>maxBytes){failed=true;chunks=[];reject(new StockError('Requête trop volumineuse.',413));return}chunks.push(c)});req.on('end',()=>{if(failed)return;try{const o=JSON.parse(Buffer.concat(chunks).toString('utf8'));if(!o||typeof o!=='object'||Array.isArray(o))throw Error();resolve(o)}catch{reject(new StockError('JSON invalide.',400))}});req.on('error',reject);req.on('aborted',()=>reject(new StockError('Requête interrompue.',400)))})
 }
 function makeServer(db,{origin,allowHttpLocal=false,backupStore=null}){
  const url=new URL(origin);if(url.origin!==origin)throw Error('PIECES_ORIGIN doit être une origine sans chemin.');
@@ -101,18 +101,22 @@ function makeServer(db,{origin,allowHttpLocal=false,backupStore=null}){
    const route=(req.url??'').split('?')[0],method=req.method;
    if(!['GET','POST'].includes(method))throw new StockError('Méthode interdite.',405);
    if((method==='POST'||req.headers.origin)&&req.headers.origin!==origin)throw new StockError('Origine non autorisée.',403);
-   if(method==='GET'&&['/','/index.html','/logo-pieces-stock.svg','/apple-touch-icon.png'].includes(route)){
-    const files={'/':'web/index.html','/index.html':'web/index.html','/logo-pieces-stock.svg':'../logo-pieces-stock.svg','/apple-touch-icon.png':'../apple-touch-icon.png'};
-    const type=route.endsWith('.svg')?'image/svg+xml':route.endsWith('.png')?'image/png':'text/html; charset=utf-8';
+   if(method==='GET'&&['/','/index.html','/logo-pieces-stock.svg','/apple-touch-icon.png','/app.js','/vendor/qrcode.js','/vendor/html5-qrcode.min.js','/vendor/jsQR.js','/vendor/xlsx.full.min.js','/vendor/notices.txt'].includes(route)){
+    const files={'/':'web/index.html','/index.html':'web/index.html','/logo-pieces-stock.svg':'../logo-pieces-stock.svg','/apple-touch-icon.png':'../apple-touch-icon.png','/app.js':'web/app.js','/vendor/qrcode.js':'vendor/qrcode.js','/vendor/html5-qrcode.min.js':'vendor/html5-qrcode.min.js','/vendor/jsQR.js':'vendor/jsQR.js','/vendor/xlsx.full.min.js':'vendor/xlsx.full.min.js','/vendor/notices.txt':'vendor/notices.txt'};
+    const type=route.endsWith('.svg')?'image/svg+xml':route.endsWith('.png')?'image/png':route.endsWith('.js')?'application/javascript; charset=utf-8':route.endsWith('.txt')?'text/plain; charset=utf-8':'text/html; charset=utf-8';
     const file=fs.readFileSync(path.join(__dirname,files[route]));
-    res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+    res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(self), microphone=(), geolocation=()','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
     return res.end(file);
    }
    if(route==='/api/health'&&method==='GET')return send(res,200,{status:'ok'});
    if(route==='/api/login'&&method==='POST'){
-    const b=await readJson(req);const login=typeof b.login==='string'?b.login.toLowerCase():'';
-    limitLogin(db,'ip:'+(req.socket.remoteAddress??'unknown'));
-    const user=authenticate(db,login,b.password);if(!user)throw new StockError('Identifiant ou mot de passe incorrect.',401);
+    const b=await readJson(req,8192);const login=typeof b.login==='string'&&b.login.length<=64?b.login.trim().toLowerCase():'';
+    // The HTTPS proxy can present one common address for all devices. Do not trust spoofable forwarded IP headers.
+    limitLogin(db,'login-global',60);
+    const valid=/^[a-z0-9][a-z0-9._-]{2,63}$/.test(login),key='login-account:'+hash(login);
+    if(valid)limitLogin(db,key,6);
+    const user=authenticate(db,valid?login:'',b.password);if(!user)throw new StockError('Identifiant ou mot de passe incorrect.',401);
+    db.prepare('DELETE FROM login_limits WHERE key=?').run(key);logout(db,req);
     const t=newSession(db,user);return send(res,200,{user},{'Set-Cookie':cookie(t,SESSION/1000)});
    }
    const actor=sessionUser(db,req);if(!actor)throw new StockError('Connexion requise.',401);
@@ -170,7 +174,7 @@ function makeServer(db,{origin,allowHttpLocal=false,backupStore=null}){
     return send(res,200,{entries:db.prepare('SELECT revision,payload FROM audit ORDER BY seq DESC LIMIT 200').all().map(r=>({revision:r.revision,...JSON.parse(r.payload)}))});
    }
    throw new StockError('Route inconnue.',404);
-  }catch(e){if(!res.headersSent)send(res,e instanceof StockError?e.status:500,{error:e instanceof StockError?e.message:'Erreur interne.'});else res.end();if(!(e instanceof StockError))console.error(e.message)}
+  }catch(e){if(!res.headersSent)send(res,e instanceof StockError?e.status:500,{error:e instanceof StockError?e.message:'Erreur interne.'},e instanceof StockError&&e.status===429?{'Retry-After':'900'}:{});else res.end();if(!(e instanceof StockError))console.error(e.message)}
  });
  server.requestTimeout=30000;server.headersTimeout=10000;return server;
 }

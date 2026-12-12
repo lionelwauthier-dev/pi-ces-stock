@@ -9,3 +9,7 @@
 backups/
 data/
 node_modules/
+
+# Prepared public third-party distributions and local build staging, never stock data.
+server/vendor/
+server/.vendor-*/
