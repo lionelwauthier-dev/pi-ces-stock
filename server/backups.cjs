@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
 const {StockError}=require('./domain.cjs');
+const {validTarget}=require('./web/orders.js');
 const NAME=/^(?:daily-\d{4}-\d{2}-\d{2}|monthly-\d{4}-\d{2}|(?:manual|safety)-\d{8}T\d{9}Z-[a-f0-9]{12})\.sqlite$/;
 const error=(msg,status=400)=>{throw new StockError(msg,status)};
 function localTime(date){
@@ -27,6 +28,7 @@ function verifyDb(db){
  const ids=new Map(),codes=new Set(),mids=new Set();
  for(const p of d.parts){
   if(!p||typeof p.id!=='string'||!p.id||ids.has(p.id)||typeof p.ref!=='string'||!p.ref.trim()||typeof p.name!=='string'||!p.name.trim()||!Number.isSafeInteger(p.stock)||p.stock<0||!Number.isSafeInteger(p.min)||p.min<0||!['barcode','brand','model','category','location','supplier','notes'].every(k=>typeof p[k]==='string')||!(p.purchase===null||(typeof p.purchase==='number'&&Number.isFinite(p.purchase)&&p.purchase>=0)))error('Fiche invalide.');
+  if(!validTarget(p.target,p.min))error('Stock cible invalide dans la sauvegarde.');
   if(p.photo!==undefined&&p.photo!==''&&(typeof p.photo!=='string'||p.photo.length>90000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(p.photo)))error('Photo invalide.');
   ids.set(p.id,0);
   for(const key of new Set([p.ref,p.barcode].map(x=>x.trim().toLowerCase()).filter(Boolean))){if(codes.has(key))error('Références en double.');codes.add(key)}

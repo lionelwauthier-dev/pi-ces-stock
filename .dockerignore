@@ -16,3 +16,5 @@
 !server/web/app.js
 !server/vendor/
 !server/vendor/**
+
+!server/web/orders.js

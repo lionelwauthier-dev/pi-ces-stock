@@ -1,4 +1,5 @@
 'use strict';
+const {validTarget}=require('./web/orders.js');
 class StockError extends Error{constructor(message,status=400){super(message);this.status=status}}
 const fail=(m,s=400)=>{throw new StockError(m,s)};
 const norm=s=>String(s??'').trim().toLowerCase();
@@ -20,7 +21,7 @@ function fields(raw,old){
  const f=(k,d='')=>Object.hasOwn(raw,k)?raw[k]:old?.[k]??d;
  const p={ref:code(f('ref'),'Référence',100,true),barcode:code(f('barcode'),'Code-barres',500),name:text(f('name'),'Désignation',200,true)};
  for(const [k,max] of Object.entries({brand:100,model:250,category:100,location:100,supplier:150,notes:1000}))p[k]=text(f(k),k,max);
- p.min=qty(f('min',1),'Seuil');p.purchase=price(f('purchase',null));p.photo=photo(f('photo'));return p;
+ p.min=qty(f('min',1),'Seuil');p.target=f('target',null);if(!validTarget(p.target,p.min))fail('Le stock cible doit être supérieur au seuil et inférieur ou égal à '+MAX+'.');p.purchase=price(f('purchase',null));p.photo=photo(f('photo'));return p;
 }
 function unique(p,parts){
  const keys=[norm(p.ref),norm(p.barcode)].filter(Boolean);

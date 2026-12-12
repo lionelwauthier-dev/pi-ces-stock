@@ -181,3 +181,54 @@ test('bibliothèques locales et politique de sécurité sans CDN ni script inlin
   assert.equal((await fetch(base+'/vendor/package-lock.json')).status,401);
  }finally{await new Promise(resolve=>server.close(resolve));db.close()}
 });
+
+test('stock cible facultatif, anciennes fiches, validation et sauvegarde',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {makeBackupStore,migrateFresh}=require('./backups.cjs');
+ const O=require('./web/orders.js'),db=openDb(':memory:'),dst=openDb(':memory:'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'pieces-target-'));
+ try{
+  const actor=createUser(db,{login:'order-admin',name:'Admin commandes',role:'admin',password:'only-test-password-123'});
+  const p=change(db,0,{type:'create',part},actor).result;
+  assert.equal(p.target,null);
+  // A v2.4 record genuinely has no target property.
+  const legacy=snapshot(db);delete legacy.state.parts[0].target;db.prepare('UPDATE stock SET payload=? WHERE id=1').run(JSON.stringify(legacy.state));
+  assert.equal(O.effectiveTarget(snapshot(db).state.parts[0]),3);
+  assert.throws(()=>change(db,1,{type:'edit',partId:p.id,part:{target:2}},actor));
+  assert.equal(snapshot(db).revision,1);
+  change(db,1,{type:'edit',partId:p.id,part:{target:8}},actor);
+  assert.equal(snapshot(db).state.parts[0].stock,5);assert.equal(snapshot(db).state.parts[0].target,8);
+  assert.equal(snapshot(db).state.moves.length,1);
+  assert.throws(()=>change(db,2,{type:'edit',partId:p.id,part:{min:8}},actor));
+  change(db,2,{type:'edit',partId:p.id,part:{notes:'Test'}},actor);
+  assert.equal(snapshot(db).state.parts[0].target,8);
+  const store=makeBackupStore(db,dir),saved=store.create('manual');
+  migrateFresh(dst,store.checked(saved.name).file,saved.sha256);assert.deepEqual(snapshot(dst),snapshot(db));
+  change(db,3,{type:'edit',partId:p.id,part:{target:null}},actor);
+  assert.equal(O.effectiveTarget(snapshot(db).state.parts[0]),3);
+  assert.throws(()=>change(db,4,{type:'import',parts:[{...part,ref:'P002',barcode:'1234',min:3,target:1}]},actor));
+  assert.equal(snapshot(db).revision,4);
+ }finally{db.close();dst.close();fs.rmSync(dir,{recursive:true,force:true})}
+});
+test('brouillon de commande, prix manquants, calcul exact et export XLSX',()=>{
+ const O=require('./web/orders.js'),XLSX=require('./vendor/xlsx.full.min.js');
+ const rows=[
+  {id:'1',ref:'00012',name:'Sonde',brand:'Fictif',supplier:'A',stock:2,min:2,target:5,purchase:25.13},
+  {id:'2',ref:'00013',name:'Ventilateur',brand:'Fictif',supplier:'A',stock:0,min:1,purchase:null},
+  {id:'3',ref:'00014',name:'Joint',brand:'Fictif',supplier:'B',stock:0,min:1,target:3,purchase:0},
+  {id:'4',ref:'00015',name:'Au-dessus du seuil',supplier:'B',stock:4,min:2,purchase:12}
+ ],before=JSON.stringify(rows),groups=O.makeDraft(rows);
+ assert.equal(groups.length,2);assert.equal(groups[0].rows[0].suggested,3);assert.equal(groups[0].rows[1].suggested,2);
+ groups[0].rows[0].qty=4;groups[1].rows[0].qty=0;
+ const sum=O.summarize(groups.flatMap(g=>g.rows));
+ assert.equal(sum.cents,10052n);assert.equal(sum.units,6);assert.equal(sum.missing,1);assert.equal(sum.lines,2);assert.equal(sum.exportable,true);
+ assert.equal(JSON.stringify(rows),before);
+ groups[0].rows[0].qty=-1;assert.equal(O.summarize(groups[0].rows).exportable,false);groups[0].rows[0].qty=4;
+ const wb=O.buildWorkbook(XLSX,groups),bytes=XLSX.write(wb,{type:'buffer',bookType:'xlsx'}),read=XLSX.read(bytes,{type:'buffer',cellFormula:true,cellNF:true});
+ assert.deepEqual(read.SheetNames,['Commande','Totaux fournisseurs']);
+ const ws=read.Sheets.Commande,ss=read.Sheets['Totaux fournisseurs'];
+ assert.equal(ws.B2.t,'s');assert.equal(ws.B2.v,'00012');assert.equal(ws.I2.v,4);assert.equal(ws.J2.v,25.13);assert.equal(ws.K2.v,100.52);assert.match(ws.K2.f,/ROUND/);
+ assert.equal(ws.B3.v,'00013');assert.equal(ws.J3,undefined);assert.equal(ws.B4,undefined);
+ assert.equal(ss.D2.v,100.52);assert.equal(ss.E2.v,1);assert.match(ss.D2.f,/SUM/);assert.equal(ws['!autofilter'].ref,'A1:K3');
+ assert.equal(O.validQuantity(1000000000,{stock:1}),false);
+ assert.equal(O.suggested({stock:1000000000,min:1000000000}),0);
+});
