@@ -1,5 +1,6 @@
 'use strict';
 const {validTarget}=require('./web/orders.js');
+const Makers=require('./web/manufacturers.js');
 class StockError extends Error{constructor(message,status=400){super(message);this.status=status}}
 const fail=(m,s=400)=>{throw new StockError(m,s)};
 const norm=s=>String(s??'').trim().toLowerCase();
@@ -20,7 +21,7 @@ function fields(raw,old){
  if(!raw||typeof raw!=='object'||Array.isArray(raw))fail('Fiche invalide.');
  const f=(k,d='')=>Object.hasOwn(raw,k)?raw[k]:old?.[k]??d;
  const p={ref:code(f('ref'),'Référence',100,true),barcode:code(f('barcode'),'Code-barres',500),name:text(f('name'),'Désignation',200,true)};
- for(const [k,max] of Object.entries({brand:100,model:250,category:100,location:100,supplier:150,notes:1000}))p[k]=text(f(k),k,max);
+ for(const [k,max] of Object.entries({brand:100,model:2000,category:100,location:100,supplier:150,notes:4000}))p[k]=text(f(k),k,max);
  p.min=qty(f('min',1),'Seuil');p.target=f('target',null);if(!validTarget(p.target,p.min))fail('Le stock cible doit être supérieur au seuil et inférieur ou égal à '+MAX+'.');p.purchase=price(f('purchase',null));p.photo=photo(f('photo'));return p;
 }
 function unique(p,parts){
@@ -64,8 +65,8 @@ function validateInventories(state){
 
 function apply(state,cmd,actor,ctx){
  if(!actor||!['admin','collaborator'].includes(actor.role)||!actor.id||!actor.name)fail('Authentification requise.',401);
- if(!cmd||typeof cmd!=='object'||Array.isArray(cmd)||!['create','edit','move','count','delete','import',...inventoryTypes].includes(cmd.type))fail('Opération inconnue.');
- if(['delete','inventory-open','inventory-reopen','inventory-close','inventory-stop'].includes(cmd.type)&&actor.role!=='admin')fail('Réservé à un administrateur.',403);
+ if(!cmd||typeof cmd!=='object'||Array.isArray(cmd)||!['create','edit','move','count','delete','import','manufacturer-import',...inventoryTypes].includes(cmd.type))fail('Opération inconnue.');
+ if(['delete','manufacturer-import','inventory-open','inventory-reopen','inventory-close','inventory-stop'].includes(cmd.type)&&actor.role!=='admin')fail('Réservé à un administrateur.',403);
  const next=JSON.parse(JSON.stringify(state)),now=ctx.now(),stamp=now.toISOString(),date=ctx.day?ctx.day(now):brusselsDay(now);
  function movement(p,delta,note,who=''){
   if(delta)next.moves.push({id:ctx.id(),partId:p.id,ref:p.ref,name:p.name,delta,date,who,note,created:stamp,actorId:actor.id,actorName:actor.name});
@@ -85,7 +86,10 @@ function apply(state,cmd,actor,ctx){
   s.entries.push(row);return row;
  }
  let result;
- if(cmd.type==='inventory-open'){
+ if(cmd.type==='manufacturer-import'){
+  let merged;try{merged=Makers.merge(next.manufacturers??[],cmd.entries)}catch(e){fail(e.message)}
+  next.manufacturers=merged.entries;result=merged.summary;
+ }else if(cmd.type==='inventory-open'){
   if(current)fail('Un inventaire partagé est déjà ouvert.',409);
   const name=text(cmd.name,'Nom de l’inventaire',120,true);
   const s={id:ctx.id(),name,status:'open',opened:person(),closed:null,entries:[],remaining:[]};

@@ -3,6 +3,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path'),
 const {DatabaseSync}=require('node:sqlite');
 const {StockError,empty,apply}=require('./domain.cjs');
 const {makeBackupStore,migrateFresh}=require('./backups.cjs');
+const Makers=require('./web/manufacturers.js');
 const SESSION=8*3600*1000,BODY_MAX=24*1024*1024;
 const hash=t=>crypto.createHash('sha256').update(t).digest('hex');
 function openDb(file){
@@ -14,6 +15,7 @@ function openDb(file){
 }
 function atomic(db,fn){db.exec('BEGIN IMMEDIATE');try{const out=fn();db.exec('COMMIT');return out}catch(e){try{db.exec('ROLLBACK')}catch{}throw e}}
 function snapshot(db){const r=db.prepare('SELECT revision,payload FROM stock WHERE id=1').get();return {revision:r.revision,state:JSON.parse(r.payload)}}
+function publicStock(data){const {manufacturers,...state}=data.state;return {...data,state}}
 function change(db,revision,cmd,actor){
  if(!Number.isSafeInteger(revision)||revision<0)throw new StockError('Version du stock requise.',400);
  return atomic(db,()=>{
@@ -101,8 +103,8 @@ function makeServer(db,{origin,allowHttpLocal=false,backupStore=null}){
    const route=(req.url??'').split('?')[0],method=req.method;
    if(!['GET','POST'].includes(method))throw new StockError('Méthode interdite.',405);
    if((method==='POST'||req.headers.origin)&&req.headers.origin!==origin)throw new StockError('Origine non autorisée.',403);
-   if(method==='GET'&&['/','/index.html','/logo-pieces-stock.svg','/apple-touch-icon.png','/app.js','/orders.js','/vendor/qrcode.js','/vendor/html5-qrcode.min.js','/vendor/jsQR.js','/vendor/xlsx.full.min.js','/vendor/notices.txt'].includes(route)){
-    const files={'/':'web/index.html','/index.html':'web/index.html','/logo-pieces-stock.svg':'../logo-pieces-stock.svg','/apple-touch-icon.png':'../apple-touch-icon.png','/app.js':'web/app.js','/orders.js':'web/orders.js','/vendor/qrcode.js':'vendor/qrcode.js','/vendor/html5-qrcode.min.js':'vendor/html5-qrcode.min.js','/vendor/jsQR.js':'vendor/jsQR.js','/vendor/xlsx.full.min.js':'vendor/xlsx.full.min.js','/vendor/notices.txt':'vendor/notices.txt'};
+   if(method==='GET'&&['/','/index.html','/logo-pieces-stock.svg','/apple-touch-icon.png','/app.js','/orders.js','/manufacturers.js','/vendor/qrcode.js','/vendor/html5-qrcode.min.js','/vendor/jsQR.js','/vendor/xlsx.full.min.js','/vendor/notices.txt'].includes(route)){
+    const files={'/':'web/index.html','/index.html':'web/index.html','/logo-pieces-stock.svg':'../logo-pieces-stock.svg','/apple-touch-icon.png':'../apple-touch-icon.png','/app.js':'web/app.js','/orders.js':'web/orders.js','/manufacturers.js':'web/manufacturers.js','/vendor/qrcode.js':'vendor/qrcode.js','/vendor/html5-qrcode.min.js':'vendor/html5-qrcode.min.js','/vendor/jsQR.js':'vendor/jsQR.js','/vendor/xlsx.full.min.js':'vendor/xlsx.full.min.js','/vendor/notices.txt':'vendor/notices.txt'};
     const type=route.endsWith('.svg')?'image/svg+xml':route.endsWith('.png')?'image/png':route.endsWith('.js')?'application/javascript; charset=utf-8':route.endsWith('.txt')?'text/plain; charset=utf-8':'text/html; charset=utf-8';
     const file=fs.readFileSync(path.join(__dirname,files[route]));
     res.writeHead(200,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(self), microphone=(), geolocation=()','Cross-Origin-Resource-Policy':'same-origin','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
@@ -122,10 +124,14 @@ function makeServer(db,{origin,allowHttpLocal=false,backupStore=null}){
    const actor=sessionUser(db,req);if(!actor)throw new StockError('Connexion requise.',401);
    if(route==='/api/logout'&&method==='POST'){logout(db,req);return send(res,200,{ok:true},{'Set-Cookie':cookie('',0)})}
    if(route==='/api/me'&&method==='GET')return send(res,200,{user:actor});
-   if(route==='/api/stock'&&method==='GET')return send(res,200,snapshot(db));
+   if(route==='/api/stock'&&method==='GET')return send(res,200,publicStock(snapshot(db)));
+   if(route==='/api/manufacturers'&&method==='GET'){
+    const query=new URL(req.url,origin).searchParams;
+    try{return send(res,200,Makers.search(snapshot(db).state.manufacturers??[],query.get('q')??'',query.get('exact')==='1'))}catch(e){throw new StockError(e.message)}
+   }
    if(route==='/api/commands'&&method==='POST'){
     const b=await readJson(req),u=sessionUser(db,req);if(!u)throw new StockError('Session expirée.',401);
-    return send(res,200,change(db,b.expectedRevision,b.command,u));
+    return send(res,200,publicStock(change(db,b.expectedRevision,b.command,u)));
    }
    if(route==='/api/users'&&method==='GET'){
     if(actor.role!=='admin')throw new StockError('Réservé à un administrateur.',403);

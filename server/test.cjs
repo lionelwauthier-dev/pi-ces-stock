@@ -418,3 +418,47 @@ test('rapport inventaire XLSX : synthèse exacte, zéro, références texte, heu
  const opened={...stopped,status:'open',closed:null,remaining:[]},d=ctx.inventoryReportData(opened,[{...identity,id:'p1',stock:4},{...identity,id:'p6',stock:3},{...identity,id:'other',stock:9}]);
  assert.equal(d.pending.length,1);assert.equal(d.pending[0].stock,9);
 });
+
+
+test('catalogue constructeur : import de 2240 lignes, droits, réimportation, stock et inventaire intacts, migration',()=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const M=require('./web/manufacturers.js'),{makeBackupStore,migrateFresh}=require('./backups.cjs');
+ const db=openDb(':memory:'),dst=openDb(':memory:'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'pieces-maker-'));
+ try{
+  const actor=createUser(db,{login:'maker-admin',name:'Admin test',role:'admin',password:'only-test-password-123'});
+  const p=change(db,0,{type:'create',part:{...part,brand:'Fabricant test',purchase:12.5,location:'A01'}},actor).result;
+  const inv=change(db,1,{type:'inventory-open',name:'Inventaire test'},actor).result.inventoryId,before=snapshot(db).state;
+  const headers=['Référence','Désignation','Marque','Catégorie','Modèles documentés (à confirmer)','Vigilance / notes','Stock compté','Prix achat HTVA','Emplacement','Source principale (URL ou fichier)','Type de source','Type d’appareil'];
+  const rows=[headers,...Array.from({length:2240},(_,i)=>['TEST-'+String(i).padStart(6,'0'),'Pièce test '+i,'Fabricant test','Joints','Modèle A; '.repeat(60),'Vigilance '.repeat(145),99,123,'Ne pas importer','Notice fictive p. 6','Notice test','Bois'])];
+  const plan=M.planRows(rows);assert.deepEqual(plan.errors,[]);assert.equal(plan.entries.length,2240);assert.ok(plan.entries[0].model.length>250);assert.ok(plan.entries[0].notes.length>1000);
+  assert.equal(Object.hasOwn(plan.entries[0],'stock'),false);assert.equal(plan.entries[0].family,'Bois');
+  assert.throws(()=>change(db,2,{type:'manufacturer-import',entries:plan.entries},col),e=>e.status===403);
+  const first=change(db,2,{type:'manufacturer-import',entries:plan.entries},actor);
+  assert.deepEqual(first.result,{created:2240,updated:0,unchanged:0,total:2240});assert.deepEqual(first.state.parts,before.parts);assert.deepEqual(first.state.moves,before.moves);assert.deepEqual(first.state.inventories,before.inventories);
+  assert.equal(M.search(first.state.manufacturers,'test-000000',true).matched,1);
+  assert.throws(()=>change(db,3,{type:'manufacturer-import',entries:[plan.entries[0],plan.entries[0]]},actor));assert.equal(snapshot(db).revision,3);
+  const again=change(db,3,{type:'manufacturer-import',entries:plan.entries},actor);assert.deepEqual(again.result,{created:0,updated:0,unchanged:2240,total:2240});
+  const update=change(db,4,{type:'manufacturer-import',entries:[{...plan.entries[0],ref:'test-000000',name:'Pièce rectifiée',notes:''}]},actor);assert.equal(update.result.updated,1);assert.equal(update.state.manufacturers[0].notes,plan.entries[0].notes);
+  const collision=change(db,5,{type:'manufacturer-import',entries:[{...plan.entries[0],brand:'Autre marque test'}]},actor);
+  assert.equal(M.search(collision.state.manufacturers,'TEST-000000',true).matched,2);assert.equal(collision.state.parts.length,1);assert.equal(collision.state.parts[0].stock,5);assert.equal(collision.state.parts[0].purchase,12.5);
+  const c=collision.state.manufacturers[0],created=change(db,6,{type:'inventory-create',inventoryId:inv,part:{ref:c.ref,name:c.name,brand:c.brand,model:c.model,notes:c.notes,category:c.category,stock:3,location:'B02'}},col);
+  assert.equal(created.result.model,c.model);assert.equal(created.result.notes,c.notes);assert.equal(created.state.parts.length,2);assert.equal(created.state.inventories[0].entries.length,1);assert.equal(created.state.manufacturers.length,2241);
+  const store=makeBackupStore(db,dir),saved=store.create('manual');migrateFresh(dst,store.checked(saved.name).file,saved.sha256);assert.deepEqual(snapshot(dst),snapshot(db));
+ }finally{db.close();dst.close();fs.rmSync(dir,{recursive:true,force:true})}
+});
+test('catalogue constructeur : API authentifiée, polling allégé et permissions',async()=>{
+ const db=openDb(':memory:'),pwd='only-test-password-123',origin='http://127.0.0.1:8080',server=makeServer(db,{origin,allowHttpLocal:true});
+ const actor=createUser(db,{login:'maker-admin',name:'Admin test',role:'admin',password:pwd});
+ createUser(db,{login:'maker-col',name:'Collègue test',role:'collaborator',password:pwd});
+ const item={ref:'00012',brand:'Test',name:'Joint test',barcode:'0001234'};change(db,0,{type:'manufacturer-import',entries:[item]},actor);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base='http://127.0.0.1:'+server.address().port;
+ try{const post=(route,body,cookie='')=>fetch(base+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
+  assert.equal((await fetch(base+'/api/manufacturers?q=00012&exact=1')).status,401);
+  const login=await post('/api/login',{login:'maker-col',password:pwd});assert.equal(login.status,200);const cookie=login.headers.get('set-cookie').split(';')[0],get=route=>fetch(base+route,{headers:{Cookie:cookie}});
+  const found=await(await get('/api/manufacturers?q=0001234&exact=1')).json();assert.equal(found.matched,1);assert.equal(found.items[0].ref,'00012');
+  const st=await(await get('/api/stock')).json();assert.equal(st.state.manufacturers,undefined);assert.equal(st.state.parts.length,0);
+  assert.equal((await post('/api/commands',{expectedRevision:1,command:{type:'manufacturer-import',entries:[item]}},cookie)).status,403);
+  const added=await post('/api/commands',{expectedRevision:1,command:{type:'create',part:{ref:'00012',brand:'Test',name:'Joint test',stock:2}}},cookie);assert.equal(added.status,200);assert.equal((await added.json()).state.manufacturers,undefined);
+  assert.equal(snapshot(db).state.manufacturers.length,1);assert.equal((await fetch(base+'/manufacturers.js')).status,200);
+ }finally{await new Promise(resolve=>server.close(resolve));db.close()}
+});
