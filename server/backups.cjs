@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {StockError,validateInventories}=require('./domain.cjs');
+const {StockError,validateInventories,validateReservations}=require('./domain.cjs');
 const {validTarget}=require('./web/orders.js');
 const Makers=require('./web/manufacturers.js');
 const NAME=/^(?:daily-\d{4}-\d{2}-\d{2}|monthly-\d{4}-\d{2}|(?:manual|safety)-\d{8}T\d{9}Z-[a-f0-9]{12})\.sqlite$/;
@@ -39,7 +39,7 @@ function verifyDb(db){
   mids.add(m.id);if(ids.has(m.partId))ids.set(m.partId,ids.get(m.partId)+m.delta);
  }
  if(d.parts.some(p=>ids.get(p.id)!==p.stock))error('Quantités incohérentes dans la sauvegarde.');
- validateInventories(d);
+ validateInventories(d);validateReservations(d);
  if(Object.hasOwn(d,'manufacturers'))try{Makers.check(d.manufacturers)}catch(e){error('Catalogue constructeur invalide : '+e.message)}
  let admins=0;
  for(const u of db.prepare('SELECT id,login,name,role,active,salt,password FROM users').iterate()){

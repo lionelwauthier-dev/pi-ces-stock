@@ -63,10 +63,36 @@ function validateInventories(state){
  }
 }
 
+// Client reservations remain in the physical stock until handed over.
+const reservationTypes=['reservation-create','reservation-deliver','reservation-cancel'];
+function reservedQty(state,partId){return (state.reservations??[]).reduce((n,r)=>n+(r.partId===partId?r.remaining:0),0)}
+function validateReservations(state){
+ if(!Object.hasOwn(state,'reservations'))return;
+ const bad=()=>fail('Historique des réservations invalide.');
+ const list=state.reservations;if(!Array.isArray(list))bad();
+ const str=(v,max,required=false)=>typeof v==='string'&&v.length<=max&&(!required||!!v.trim());
+ const q=v=>Number.isSafeInteger(v)&&v>=0&&v<=MAX;
+ const stamp=v=>typeof v==='string'&&v.length===24&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+ const person=o=>o&&str(o.actorId,100,true)&&str(o.actorName,100,true)&&stamp(o.at);
+ const ids=new Set(),live=new Map(state.parts.map(p=>[p.id,p.stock])),totals=new Map();
+ for(const r of list){
+  if(!r||!str(r.id,100,true)||ids.has(r.id)||!str(r.partId,100,true)||!str(r.ref,100,true)||!str(r.name,200,true)||!str(r.customer,200,true)||!['pickup','service'].includes(r.destination)||!str(r.technician,150)||!str(r.dossier,150)||!q(r.quantity)||!r.quantity||!q(r.remaining)||r.remaining>r.quantity||!person(r.created)||!Array.isArray(r.events))bad();
+  if(r.destination==='pickup'&&r.technician)bad();
+  ids.add(r.id);let remaining=r.quantity,last=r.created.at;
+  for(const e of r.events){
+   if(!person(e)||!['deliver','cancel'].includes(e.type)||!q(e.quantity)||!e.quantity||e.at<last||e.quantity>remaining)bad();
+   remaining-=e.quantity;last=e.at;
+  }
+  if(remaining!==r.remaining)bad();
+  if(remaining){if(!live.has(r.partId))bad();const sum=(totals.get(r.partId)??0)+remaining;if(sum>live.get(r.partId))bad();totals.set(r.partId,sum)}
+ }
+}
+function protectReserved(state,p,after){if(after<reservedQty(state,p.id))fail('Quantité réservée pour un client. Libérez ou remettez les réservations concernées avant de modifier ce stock.',409)}
 function apply(state,cmd,actor,ctx){
  if(!actor||!['admin','collaborator'].includes(actor.role)||!actor.id||!actor.name)fail('Authentification requise.',401);
- if(!cmd||typeof cmd!=='object'||Array.isArray(cmd)||!['create','edit','move','count','delete','import','manufacturer-import',...inventoryTypes].includes(cmd.type))fail('Opération inconnue.');
+ if(!cmd||typeof cmd!=='object'||Array.isArray(cmd)||!['create','edit','move','count','delete','import','manufacturer-import',...inventoryTypes,...reservationTypes].includes(cmd.type))fail('Opération inconnue.');
  if(['delete','manufacturer-import','inventory-open','inventory-reopen','inventory-close','inventory-stop'].includes(cmd.type)&&actor.role!=='admin')fail('Réservé à un administrateur.',403);
+ validateReservations(state);
  const next=JSON.parse(JSON.stringify(state)),now=ctx.now(),stamp=now.toISOString(),date=ctx.day?ctx.day(now):brusselsDay(now);
  function movement(p,delta,note,who=''){
   if(delta)next.moves.push({id:ctx.id(),partId:p.id,ref:p.ref,name:p.name,delta,date,who,note,created:stamp,actorId:actor.id,actorName:actor.name});
@@ -86,7 +112,29 @@ function apply(state,cmd,actor,ctx){
   s.entries.push(row);return row;
  }
  let result;
- if(cmd.type==='manufacturer-import'){
+ if(cmd.type==='reservation-create'){
+  const p=next.parts.find(p=>p.id===cmd.partId);if(!p)fail('Pièce introuvable.',404);
+  const quantity=qty(cmd.quantity);if(!quantity)fail('Réservez au moins une pièce.');
+  if(quantity>p.stock-reservedQty(next,p.id))fail('Quantité disponible insuffisante pour cette réservation.',409);
+  const customer=text(cmd.customer,'Client',200,true),destination=cmd.destination;
+  if(!['pickup','service'].includes(destination))fail('Destination invalide.');
+  const technician=text(cmd.technician??'','Technicien',150),dossier=text(cmd.dossier??'','Dossier',150);
+  if(destination==='pickup'&&technician)fail('Le technicien est réservé aux interventions.');
+  const r={id:ctx.id(),partId:p.id,ref:p.ref,name:p.name,customer,destination,technician,dossier,quantity,remaining:quantity,created:person(),events:[]};
+  (next.reservations??=[]).push(r);result=r;
+ }else if(cmd.type==='reservation-deliver'||cmd.type==='reservation-cancel'){
+  const r=(next.reservations??[]).find(r=>r.id===cmd.reservationId);
+  if(!r||!r.remaining)fail('Cette réservation n’est plus active.',409);
+  const quantity=qty(cmd.quantity);if(!quantity||quantity>r.remaining)fail('Quantité supérieure au solde réservé ou invalide.',409);
+  const p=next.parts.find(p=>p.id===r.partId);if(!p)fail('Pièce introuvable.',404);
+  const deliver=cmd.type==='reservation-deliver';
+  if(deliver){
+   if(quantity>p.stock)fail('Stock physique insuffisant.',409);
+   p.stock-=quantity;
+   movement(p,-quantity,(r.destination==='service'?'Remise au technicien':'Enlèvement magasin')+' — réservation '+r.id+(r.technician?' — '+r.technician:'')+(r.dossier?' — dossier '+r.dossier:''),r.customer);
+  }
+  r.remaining-=quantity;r.events.push({...person(),type:deliver?'deliver':'cancel',quantity});result=r;
+ }else if(cmd.type==='manufacturer-import'){
   let merged;try{merged=Makers.merge(next.manufacturers??[],cmd.entries)}catch(e){fail(e.message)}
   next.manufacturers=merged.entries;result=merged.summary;
  }else if(cmd.type==='inventory-open'){
@@ -103,6 +151,7 @@ function apply(state,cmd,actor,ctx){
   const before=p.stock;
   if(qty(cmd.expectedStock,'Stock attendu')!==before)fail('Le stock a changé. Recomptez la pièce.',409);
   const actual=qty(cmd.actual,'Comptage réel'),note=text(cmd.note??'','Note',500);
+  protectReserved(next,p,actual);
   p.stock=actual;movement(p,actual-before,'Inventaire '+s.name+' : '+before+' → '+actual+(note?' — '+note:''));
   record(s,p,before,actual,note,'count');result={inventoryId:s.id,partId:p.id,before,after:actual,delta:actual-before};
  }else if(cmd.type==='inventory-reopen'){
@@ -136,11 +185,12 @@ function apply(state,cmd,actor,ctx){
    else{if(qty(cmd.expectedStock,'Stock attendu')!==before)fail('Le stock a changé. Recomptez la pièce.',409);delta=qty(cmd.actual,'Comptage réel')-before}
    const after=before+delta;if(after<0||after>MAX)fail('Stock résultant invalide.',409);
    const note=text(cmd.note??'','Note',500),who=text(cmd.who??'','Tiers',200);
+   protectReserved(next,p,after);
    p.stock=after;movement(p,delta,cmd.type==='count'?'Inventaire : '+before+' → '+after+(note?' — '+note:''):note,who);
    result={partId:p.id,before,after,delta};
   }
  }
- validateInventories(next);
+ validateInventories(next);validateReservations(next);
  return {state:next,result,audit:{type:cmd.type,actorId:actor.id,actorName:actor.name,at:stamp,result}};
 }
-module.exports={StockError,empty,apply,brusselsDay,validateInventories};
+module.exports={StockError,empty,apply,brusselsDay,validateInventories,validateReservations,reservedQty};

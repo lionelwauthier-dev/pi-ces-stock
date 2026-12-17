@@ -462,3 +462,38 @@ test('catalogue constructeur : API authentifiée, polling allégé et permission
   assert.equal(snapshot(db).state.manufacturers.length,1);assert.equal((await fetch(base+'/manufacturers.js')).status,200);
  }finally{await new Promise(resolve=>server.close(resolve));db.close()}
 });
+
+test('réservations clients : stock physique, solde, concurrence, remise et annulation partielles',()=>{
+ const db=openDb(':memory:');try{
+ const pid=change(db,0,{type:'create',part},col).result.id;
+ const reserve={type:'reservation-create',partId:pid,customer:'Client test',destination:'service',technician:'Technicien test',dossier:'SAV-123',quantity:3};
+ const first=change(db,1,reserve,col),rid=first.result.id;
+ assert.equal(first.state.parts[0].stock,5);assert.equal(first.state.moves.length,1);assert.equal(first.result.remaining,3);
+ assert.throws(()=>change(db,1,reserve,admin),e=>e.status===409);
+ assert.throws(()=>change(db,2,reserve,col),e=>e.status===409);
+ assert.throws(()=>change(db,2,{type:'move',partId:pid,delta:-3},col),e=>e.status===409);
+ assert.throws(()=>change(db,2,{type:'count',partId:pid,expectedStock:5,actual:2},col),e=>e.status===409);
+ assert.equal(snapshot(db).revision,2);
+ const second=change(db,2,{type:'reservation-deliver',reservationId:rid,quantity:1},admin);
+ assert.equal(second.state.parts[0].stock,4);assert.equal(second.result.remaining,2);assert.equal(second.state.moves[1].who,'Client test');
+ const third=change(db,3,{type:'reservation-cancel',reservationId:rid,quantity:1},col);
+ assert.equal(third.state.parts[0].stock,4);assert.equal(third.result.remaining,1);assert.equal(third.state.moves.length,2);
+ assert.throws(()=>change(db,4,{type:'reservation-deliver',reservationId:rid,quantity:2},col),e=>e.status===409);
+ change(db,4,{type:'reservation-deliver',reservationId:rid,quantity:1},col);
+ const end=snapshot(db);assert.equal(end.state.parts[0].stock,3);assert.equal(end.state.reservations[0].remaining,0);assert.equal(end.state.reservations[0].events.length,3);
+ assert.throws(()=>change(db,5,{type:'reservation-deliver',reservationId:rid,quantity:1},col),e=>e.status===409);
+ assert.equal(end.state.moves.reduce((n,m)=>n+m.delta,0),3);
+ }finally{db.close()}
+});
+test('réservations clients : inventaire et validation de sauvegarde',()=>{
+ const {validateReservations}=require('./domain.cjs'),db=openDb(':memory:');try{
+ const pid=change(db,0,{type:'create',part},col).result.id;
+ change(db,1,{type:'reservation-create',partId:pid,customer:'Client test',destination:'pickup',quantity:2},col);
+ const inv=change(db,2,{type:'inventory-open',name:'Inventaire test'},admin).result.inventoryId;
+ assert.throws(()=>change(db,3,{type:'inventory-count',inventoryId:inv,partId:pid,expectedStock:5,actual:1},col),e=>e.status===409);
+ const c=change(db,3,{type:'inventory-count',inventoryId:inv,partId:pid,expectedStock:5,actual:4},col);
+ assert.equal(c.state.reservations[0].remaining,2);assert.doesNotThrow(()=>validateReservations(c.state));
+ const corrupt=JSON.parse(JSON.stringify(c.state));corrupt.reservations[0].remaining=3;assert.throws(()=>validateReservations(corrupt));
+ const old=JSON.parse(JSON.stringify(c.state));delete old.reservations;assert.doesNotThrow(()=>validateReservations(old));
+ }finally{db.close()}
+});
