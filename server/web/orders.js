@@ -7,16 +7,16 @@
  const MAX=1000000000,EXCEL_CENTS=999999999999999n;
  function validTarget(value,min){return value===undefined||value===null||(Number.isSafeInteger(value)&&value>min&&value<=MAX)}
  function effectiveTarget(p){return p.target??Math.min(MAX,p.min+1)}
- function suggested(p){return Math.max(0,effectiveTarget(p)-p.stock)}
+ function suggested(p){return Math.max(0,effectiveTarget(p)-(p.available??p.stock))}
  function validQuantity(q,row){return Number.isSafeInteger(q)&&q>=0&&q<=MAX-row.stock}
  const key=v=>String(v??'').trim().toLocaleLowerCase('fr');
  function makeDraft(parts){
   const groups=new Map();
   for(const p of parts){
-   if(p.stock>p.min)continue;
+   if((p.available??p.stock)>p.min)continue;
    const supplier=String(p.supplier??'').trim(),k=key(supplier);
    if(!groups.has(k))groups.set(k,{key:k,label:supplier||'Fournisseur non renseigné',rows:[]});
-   const q=suggested(p);
+   const q=Math.min(MAX-p.stock,suggested(p));
    groups.get(k).rows.push({id:p.id,ref:p.ref,name:p.name,brand:p.brand,stock:p.stock,min:p.min,target:effectiveTarget(p),defaultTarget:p.target==null,suggested:q,qty:q,price:p.purchase??null});
   }
   return [...groups.values()].sort((a,b)=>a.label.localeCompare(b.label,'fr',{sensitivity:'base'})||a.key.localeCompare(b.key,'fr')).map(g=>({...g,rows:g.rows.sort((a,b)=>a.name.localeCompare(b.name,'fr')||a.ref.localeCompare(b.ref,'fr'))}));
