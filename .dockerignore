@@ -18,3 +18,4 @@
 !server/vendor/**
 
 !server/web/orders.js
+!server/web/manufacturers.js
