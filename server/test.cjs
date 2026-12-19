@@ -462,3 +462,46 @@ test('catalogue constructeur : API authentifiée, polling allégé et permission
   assert.equal(snapshot(db).state.manufacturers.length,1);assert.equal((await fetch(base+'/manufacturers.js')).status,200);
  }finally{await new Promise(resolve=>server.close(resolve));db.close()}
 });
+
+
+test('état du stock : filtres, zéro et prix manquants, Excel et lecture seule',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),XLSX=require('./vendor/xlsx.full.min.js');
+ const js=fs.readFileSync(path.join(__dirname,'web/app.js'),'utf8'),start=js.indexOf('/* STOCK_REPORT_MODEL_START'),end=js.indexOf('/* STOCK_REPORT_MODEL_END');
+ const ctx=vm.createContext({});vm.runInContext(js.slice(start,end),ctx);
+ const parts=[{id:'a',ref:'00012',name:'Sonde',brand:'RIKA',stock:3,min:1,location:'A',supplier:'X',purchase:12.34},{id:'b',ref:'B',name:'Joint',brand:'RIKA',stock:2,min:2,location:'',supplier:'X',purchase:null},{id:'c',ref:'C',name:'Pièce gratuite',brand:'MCZ',stock:1,min:0,location:'A',supplier:'Y',purchase:0},{id:'d',ref:'D',name:'Épuisée',brand:'MCZ',stock:0,min:1,location:'A',supplier:'Y',purchase:null}];
+ const before=JSON.stringify(parts),r=ctx.stockReportData(parts,{scope:'positive'},true);
+ assert.equal(r.rows.length,3);assert.equal(r.summary.units,6n);assert.equal(r.summary.cents,3702n);assert.equal(r.summary.missing,1);assert.equal(r.summary.missingUnits,2n);
+ assert.equal(ctx.stockReportData(parts,{scope:'low'},true).rows.length,2);
+ assert.equal(ctx.stockReportData(parts,{scope:'all',brand:'value:RIKA',location:'missing:',supplier:'value:X'},true).rows[0].ref,'B');
+ assert.equal(ctx.stockReportData(parts,{scope:'out'},true).summary.missing,0);
+ const no=ctx.stockReportData(parts,{scope:'all'},false);assert.equal(Object.hasOwn(no.rows[0],'price'),false);
+ const wb=ctx.stockReportWorkbook(XLSX,r,{at:'19/12/2026 18:00',revision:42,label:'Test'});
+ const read=XLSX.read(XLSX.write(wb,{bookType:'xlsx',type:'buffer'}),{type:'buffer'});
+ const rows=XLSX.utils.sheet_to_json(read.Sheets['État du stock'],{header:1,defval:null});
+ const known=rows.find(x=>x[1]==='00012'),unknown=rows.find(x=>x[1]==='B'),zero=rows.find(x=>x[1]==='C');
+ assert.equal(known[7],12.34);assert.equal(known[8],37.02);assert.equal(unknown[7],null);assert.equal(unknown[8],null);assert.equal(zero[7],0);assert.equal(zero[8],0);
+ assert.equal(read.Sheets['Synthèse'].B7.v,37.02);assert.equal(read.Sheets['Synthèse'].B8.v,1);
+ const noBook=ctx.stockReportWorkbook(XLSX,no,{at:'Test',revision:42,label:'Test'});assert.equal(noBook.Sheets['État du stock'].H1,undefined);
+ assert.equal(JSON.stringify(parts),before);
+});
+test('prix d’achat : droits HTTP, conservation après modification par collègue et refus de modification directe',async()=>{
+ const db=openDb(':memory:'),pwd='test-stock-price-123',origin='http://127.0.0.1:8080';
+ createUser(db,{login:'col-prix',name:'Collègue prix',role:'collaborator',password:pwd});
+ createUser(db,{login:'admin-prix',name:'Admin prix',role:'admin',password:pwd});
+ const id=change(db,0,{type:'create',part:{...part,purchase:25.13}},admin).result.id;
+ const server=makeServer(db,{origin,allowHttpLocal:true});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const base='http://127.0.0.1:'+server.address().port;
+ const post=(route,body,cookie='')=>fetch(base+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});
+ const login=async name=>(await post('/api/login',{login:name,password:pwd})).headers.get('set-cookie').split(';')[0];
+ try{
+  const c=await login('col-prix'),a=await login('admin-prix');
+  const get=async cookie=>(await (await fetch(base+'/api/stock',{headers:{Cookie:cookie}})).json()).state.parts[0];
+  assert.equal((await get(c)).purchase,null);assert.equal((await get(a)).purchase,25.13);
+  const edit=await post('/api/commands',{expectedRevision:1,command:{type:'edit',partId:id,part:{notes:'Modifié par un collègue',purchase:null}}},c);
+  assert.equal(edit.status,200);const answer=await edit.json();assert.equal(answer.result.purchase,null);assert.equal(answer.state.parts[0].purchase,null);
+  assert.equal(snapshot(db).state.parts[0].purchase,25.13);assert.equal(snapshot(db).state.parts[0].stock,5);assert.equal(snapshot(db).state.moves.length,1);
+  const bad=await post('/api/commands',{expectedRevision:2,command:{type:'edit',partId:id,part:{purchase:1}}},c);assert.equal(bad.status,403);
+  const badImport=await post('/api/commands',{expectedRevision:2,command:{type:'import',parts:[{...part,ref:'P002',barcode:'000124',purchase:1}]}},c);assert.equal(badImport.status,403);
+  assert.equal(snapshot(db).revision,2);assert.equal((await get(a)).purchase,25.13);
+ }finally{await new Promise(resolve=>server.close(resolve));db.close()}
+});
