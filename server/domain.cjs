@@ -17,12 +17,12 @@ function code(v,label,max,required=false){
 function qty(v,label='Quantité'){if(!Number.isSafeInteger(v)||v<0||v>MAX)fail(label+' : entier de 0 à '+MAX+' attendu.');return v}
 function price(v){if(v===null||v===undefined)return null;if(typeof v!=='number'||!Number.isFinite(v)||v<0||v>MAX||Math.abs(v*100-Math.round(v*100))>1e-4)fail('Prix invalide.');return v}
 function photo(v){if(v===undefined||v==='')return '';if(typeof v!=='string'||v.length>120000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(v))fail('Photo JPEG invalide.');return v}
-function fields(raw,old){
+function fields(raw,old,actor){
  if(!raw||typeof raw!=='object'||Array.isArray(raw))fail('Fiche invalide.');
  const f=(k,d='')=>Object.hasOwn(raw,k)?raw[k]:old?.[k]??d;
  const p={ref:code(f('ref'),'Référence',100,true),barcode:code(f('barcode'),'Code-barres',500),name:text(f('name'),'Désignation',200,true)};
  for(const [k,max] of Object.entries({brand:100,model:2000,category:100,location:100,supplier:150,notes:4000}))p[k]=text(f(k),k,max);
- p.min=qty(f('min',1),'Seuil');p.target=f('target',null);if(!validTarget(p.target,p.min))fail('Le stock cible doit être supérieur au seuil et inférieur ou égal à '+MAX+'.');p.purchase=price(f('purchase',null));p.photo=photo(f('photo'));return p;
+ p.min=qty(f('min',1),'Seuil');p.target=f('target',null);if(!validTarget(p.target,p.min))fail('Le stock cible doit être supérieur au seuil et inférieur ou égal à '+MAX+'.');if(actor.role!=='admin'&&raw.purchase!=null)fail('Prix d’achat réservé à un administrateur.',403);p.purchase=actor.role==='admin'?price(f('purchase',null)):old?.purchase??null;p.photo=photo(f('photo'));return p;
 }
 function unique(p,parts){
  const keys=[norm(p.ref),norm(p.barcode)].filter(Boolean);
@@ -72,7 +72,7 @@ function apply(state,cmd,actor,ctx){
   if(delta)next.moves.push({id:ctx.id(),partId:p.id,ref:p.ref,name:p.name,delta,date,who,note,created:stamp,actorId:actor.id,actorName:actor.name});
  }
  function create(raw,note='Stock initial'){
-  const p={...fields(raw),id:ctx.id(),stock:qty(raw.stock??0,'Stock initial')};
+  const p={...fields(raw,null,actor),id:ctx.id(),stock:qty(raw.stock??0,'Stock initial')};
   unique(p,next.parts);next.parts.push(p);movement(p,p.stock,note);return p;
  }
  const current=activeInventory(next),person=()=>({actorId:actor.id,actorName:actor.name,at:stamp});
@@ -127,7 +127,7 @@ function apply(state,cmd,actor,ctx){
   const i=next.parts.findIndex(p=>p.id===cmd.partId);if(i<0)fail('Pièce introuvable.',404);const p=next.parts[i];
   if(cmd.type==='edit'){
    if(!cmd.part||Object.hasOwn(cmd.part,'stock')||Object.hasOwn(cmd.part,'id'))fail('Le stock ne peut être modifié dans la fiche.');
-   result={...p,...fields(cmd.part,p)};unique(result,next.parts);next.parts[i]=result;
+   result={...p,...fields(cmd.part,p,actor)};unique(result,next.parts);next.parts[i]=result;
   }else if(cmd.type==='delete'){
    if(p.stock!==0)fail('Le stock doit être à zéro avant suppression.',409);next.parts.splice(i,1);result={deleted:p.id};
   }else{

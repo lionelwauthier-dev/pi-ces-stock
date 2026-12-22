@@ -108,9 +108,9 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refre
 function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2900)}
 function setTab(tab){if(tab==='users'&&account?.role!=='admin')tab='stock';for(let t of ['stock','sharedInventory','history','settings','users'])$(t).hidden=t!==tab;document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));render();if(tab==='users')void loadUsers();if(tab==='settings'&&account?.role==='admin')void loadBackups()}
 function render(){ renderSharedInventory();$('kParts').textContent=db.parts.length;$('kUnits').textContent=db.parts.reduce((n,p)=>n+p.stock,0);$('kLow').textContent=db.parts.filter(p=>p.stock<=p.min).length;let q=norm($('search').value),f=$('filter').value;$('orderTools').hidden=f!=='low';let arr=db.parts.filter(p=>(!q||norm([p.ref,p.barcode,p.name,p.brand,p.model,p.category,p.location,p.supplier].join(' ')).includes(q))&&(f==='all'||(f==='low'&&p.stock<=p.min)||(f==='out'&&p.stock===0))).sort(f==='low'?supplierCompare:(a,b)=>a.name.localeCompare(b.name,'fr'));$('parts').innerHTML=arr.length?arr.map((p,i)=>`${f==='low'&&(i===0||norm(supplierLabel(p))!==norm(supplierLabel(arr[i-1])))?`<div class="supplier-heading">${esc(supplierLabel(p))}</div>`:''}<div class="part">${validPhoto(p.photo)?`<img class="photo-thumb" src="${esc(p.photo)}" alt="">`:''}<div class="partinfo"><div class="partname">${esc(p.name)}</div><div class="sub">${esc([p.ref,p.brand,p.model].filter(Boolean).join(' · '))}</div><div class="sub">${esc([p.location,p.supplier].filter(Boolean).join(' · '))}</div>${p.stock<=p.min?`<span class="tag">${p.stock===0?'Épuisé':'À commander'}</span>`:''}</div><div class="qty ${p.stock<=p.min?'low':''}">${p.stock}<small>en stock</small></div><div class="actions"><button data-action="in" data-id="${esc(p.id)}" aria-label="Entrée ${esc(p.name)}">+ Entrée</button><button data-action="out" data-id="${esc(p.id)}" ${p.stock===0?'disabled':''}>− Sortie</button><button class="outline" data-action="edit" data-id="${esc(p.id)}">Fiche</button><button class="outline" data-action="label" data-id="${esc(p.id)}">Étiquette QR</button></div></div>`).join(''):`<div class="empty"><h2>${db.parts.length?'Aucun résultat':'Votre stock est vide'}</h2><p>${db.parts.length?'Modifiez la recherche ou le filtre.':'Ajoutez votre première pièce ou scannez son code-barres.'}</p>${db.parts.length?'':'<button class="primary" data-action="new">+ Ajouter une pièce</button>'}</div>`;let h=norm($('histSearch').value);let moves=db.moves.filter(m=>!h||norm([m.ref,m.name,m.who,m.note,m.date,m.actorName].join(' ')).includes(h)).slice().sort((a,b)=>b.created.localeCompare(a.created));$('movements').innerHTML=moves.length?moves.map(m=>`<div class="mov"><div class="partinfo"><div class="partname">${esc(m.name)}</div><div class="sub">${esc([movementStamp(m),m.ref,m.actorName,m.who].filter(Boolean).join(' · '))}</div>${m.note?`<div class="sub">${esc(m.note)}</div>`:''}</div><div class="movnum ${m.delta>0?'positive':'negative'}">${m.delta>0?'+':''}${m.delta}</div></div>`).join(''):'<div class="empty">Aucun mouvement enregistré.</div>'}
-function openPart(pid=null,code='',fromInventory=false){inventoryPartDraft=!!fromInventory;sharedPartSession=fromInventory==='shared'?getActiveInventory()?.id??null:null;editing=pid;let p=db.parts.find(x=>x.id===pid);$('partForm').reset();photoToken++;photoBusy=false;photoDraft=validPhoto(p?.photo)?p.photo:'';photoMessage('Une photo compressée sera conservée sur le serveur après enregistrement.');refreshPhoto();$('partTitle').textContent=p?'Modifier la pièce':inventoryPartDraft?'Inventaire — nouvelle pièce':'Nouvelle pièce';$('inventoryPartHint').hidden=!inventoryPartDraft;$('initialLabel').textContent=inventoryPartDraft?'Quantité comptée *':'Stock initial';$('initial').required=inventoryPartDraft;$('savePart').textContent=inventoryPartDraft?'Enregistrer et suivante':'Enregistrer';$('partError').textContent='';$('initialWrap').hidden=!!p;$('deletePart').hidden=!p||account?.role!=='admin';for(let k of ['ref','barcode','name','brand','model','category','location','supplier','purchase','min','target','notes'])if(p)$(k).value=p[k]??'';if(!p&&code)$('barcode').value=code;if(inventoryPartDraft&&!p){$('ref').value=nextInventoryRef(db.parts,db.moves);$('initial').value=''}resetMakerPart(!!p);$('partDialog').showModal()}
+function openPart(pid=null,code='',fromInventory=false){inventoryPartDraft=!!fromInventory;sharedPartSession=fromInventory==='shared'?getActiveInventory()?.id??null:null;editing=pid;let p=db.parts.find(x=>x.id===pid);$('partForm').reset();photoToken++;photoBusy=false;photoDraft=validPhoto(p?.photo)?p.photo:'';photoMessage('Une photo compressée sera conservée sur le serveur après enregistrement.');refreshPhoto();$('partTitle').textContent=p?'Modifier la pièce':inventoryPartDraft?'Inventaire — nouvelle pièce':'Nouvelle pièce';$('inventoryPartHint').hidden=!inventoryPartDraft;$('initialLabel').textContent=inventoryPartDraft?'Quantité comptée *':'Stock initial';$('initial').required=inventoryPartDraft;$('savePart').textContent=inventoryPartDraft?'Enregistrer et suivante':'Enregistrer';$('partError').textContent='';$('initialWrap').hidden=!!p;$('purchaseWrap').hidden=account?.role!=='admin';$('purchase').disabled=account?.role!=='admin';$('deletePart').hidden=!p||account?.role!=='admin';for(let k of ['ref','barcode','name','brand','model','category','location','supplier','purchase','min','target','notes'])if(p)$(k).value=p[k]??'';if(!p&&code)$('barcode').value=code;if(inventoryPartDraft&&!p){$('ref').value=nextInventoryRef(db.parts,db.moves);$('initial').value=''}resetMakerPart(!!p);$('partDialog').showModal()}
 function makeMove(p,delta,dt,who,note){return {id:id(),partId:p.id,ref:p.ref,name:p.name,delta,date:dt,who,note,created:new Date().toISOString()}}
-$('partForm').addEventListener('submit',async e=>{e.preventDefault();if(writing)return;try{let old=db.parts.find(p=>p.id===editing);if(photoBusy)throw Error('Attendez la fin de la compression de la photo.');let p={id:old?.id??id()};p.photo=photoDraft;for(let k of ['ref','barcode','name','brand','model','category','location','supplier','notes'])p[k]=$(k).value.trim();if(!p.ref||!p.name)throw Error('La référence et la désignation sont obligatoires.');if(isInternalQR(p.ref)||isInternalQR(p.barcode))throw Error('Ce préfixe est réservé aux étiquettes QR de l’application.');p.purchase=$('purchase').value===''?null:Number($('purchase').value);p.min=Number($('min').value||0);p.target=$('target').value.trim()===''?null:Number($('target').value);if(!Orders.validTarget(p.target,p.min))throw Error('Le stock cible doit être supérieur au seuil.');if(inventoryPartDraft&&!persistent)throw Error('Connexion au serveur indisponible : inventaire annulé.');p.stock=old?.stock??(inventoryPartDraft?inventoryQuantity($('initial').value):Number($('initial').value||0));if(!Number.isSafeInteger(p.min)||p.min<0||!Number.isSafeInteger(p.stock)||p.stock<0)throw Error('Quantité invalide.');let keys=[norm(p.ref),norm(p.barcode)].filter(Boolean);if(db.parts.some(x=>x.id!==p.id&&[norm(x.ref),norm(x.barcode)].filter(Boolean).some(k=>keys.includes(k))))throw Error('Cette référence ou ce code existe déjà.');const {id:partId,stock,...fields}=p;const sid=sharedPartSession;if(sid&&getActiveInventory()?.id!==sid)throw Error('Inventaire fermé. Revenez à l’onglet Inventaire.');const saved=await sendCommand(old?{type:'edit',partId:old.id,part:fields}:sid?{type:'inventory-create',inventoryId:sid,part:{...fields,stock}}:{type:'create',part:{...fields,stock}});p=saved;const inv=inventoryPartDraft;inventoryPartDraft=false;sharedPartSession=null;$('partDialog').close();if(sid){sharedMessage('Nouvelle référence comptée : '+p.ref,true);openScan('sharedInventory')}else if(inv&&$('inventoryDialog').open){recordInventory(p,'new');openScan('inventory')}else toast(old?'Fiche modifiée':'Pièce enregistrée')}catch(err){$('partError').textContent=err.message}});
+$('partForm').addEventListener('submit',async e=>{e.preventDefault();if(writing)return;try{let old=db.parts.find(p=>p.id===editing);if(photoBusy)throw Error('Attendez la fin de la compression de la photo.');let p={id:old?.id??id()};p.photo=photoDraft;for(let k of ['ref','barcode','name','brand','model','category','location','supplier','notes'])p[k]=$(k).value.trim();if(!p.ref||!p.name)throw Error('La référence et la désignation sont obligatoires.');if(isInternalQR(p.ref)||isInternalQR(p.barcode))throw Error('Ce préfixe est réservé aux étiquettes QR de l’application.');if(account?.role==='admin')p.purchase=$('purchase').value===''?null:Number($('purchase').value);p.min=Number($('min').value||0);p.target=$('target').value.trim()===''?null:Number($('target').value);if(!Orders.validTarget(p.target,p.min))throw Error('Le stock cible doit être supérieur au seuil.');if(inventoryPartDraft&&!persistent)throw Error('Connexion au serveur indisponible : inventaire annulé.');p.stock=old?.stock??(inventoryPartDraft?inventoryQuantity($('initial').value):Number($('initial').value||0));if(!Number.isSafeInteger(p.min)||p.min<0||!Number.isSafeInteger(p.stock)||p.stock<0)throw Error('Quantité invalide.');let keys=[norm(p.ref),norm(p.barcode)].filter(Boolean);if(db.parts.some(x=>x.id!==p.id&&[norm(x.ref),norm(x.barcode)].filter(Boolean).some(k=>keys.includes(k))))throw Error('Cette référence ou ce code existe déjà.');const {id:partId,stock,...fields}=p;const sid=sharedPartSession;if(sid&&getActiveInventory()?.id!==sid)throw Error('Inventaire fermé. Revenez à l’onglet Inventaire.');const saved=await sendCommand(old?{type:'edit',partId:old.id,part:fields}:sid?{type:'inventory-create',inventoryId:sid,part:{...fields,stock}}:{type:'create',part:{...fields,stock}});p=saved;const inv=inventoryPartDraft;inventoryPartDraft=false;sharedPartSession=null;$('partDialog').close();if(sid){sharedMessage('Nouvelle référence comptée : '+p.ref,true);openScan('sharedInventory')}else if(inv&&$('inventoryDialog').open){recordInventory(p,'new');openScan('inventory')}else toast(old?'Fiche modifiée':'Pièce enregistrée')}catch(err){$('partError').textContent=err.message}});
 $('deletePart').onclick=async()=>{if(writing||account?.role!=='admin')return;let p=db.parts.find(p=>p.id===editing);if(!p)return;if(p.stock!==0){$('partError').textContent='Le stock doit être à zéro avant suppression.';return}if(!confirm('Supprimer cette fiche ? Son historique sera conservé.'))return;try{await sendCommand({type:'delete',partId:p.id});$('partDialog').close();toast('Fiche supprimée')}catch(e){$('partError').textContent=e.message}};
 function openMove(pid,dir){let p=db.parts.find(x=>x.id===pid);if(!p)return;moveId=pid;direction=dir;$('movementForm').reset();$('movementTitle').textContent=dir===1?'Entrée de stock':'Sortie de stock';$('movementPart').textContent=`${p.name} · ${p.stock} en stock`;$('moveQty').value=1;$('moveQty').max=dir===-1?p.stock:1000000000;$('movementError').classList.remove('success');$('movementError').textContent='';$('moveRefresh').hidden=true;$('moveValidate').disabled=false;$('movementDialog').showModal()}
 $('movementForm').addEventListener('submit',async e=>{e.preventDefault();if(writing)return;try{let p=db.parts.find(x=>x.id===moveId),qty=Number($('moveQty').value);if(!p||!Number.isSafeInteger(qty)||qty<1)throw Error('Quantité invalide.');let delta=direction*qty,stock=p.stock+delta;if(stock<0)throw Error('Stock insuffisant.');if(!Number.isSafeInteger(stock))throw Error('Quantité trop grande.');await sendCommand({type:'move',partId:p.id,delta,who:$('moveWho').value.trim(),note:$('moveNote').value.trim()});$('movementDialog').close();toast('Mouvement enregistré')}catch(err){if(!account)return;$('movementError').classList.remove('success');$('movementError').textContent=err.message;if(err.status===409){$('movementError').textContent='Le stock a changé ou la quantité disponible est insuffisante. Actualisez le stock, vérifiez votre quantité, puis validez à nouveau.';$('moveRefresh').hidden=false;$('moveValidate').disabled=true}}});
@@ -540,7 +540,7 @@ function prepareImportRows(rows){
  importHeaders=Array.from({length:width},(_,i)=>header[i]||'Colonne '+(i+1)+' (sans titre)');importRows=rows.slice(start+1);importLineOffset=start+1;
  const map=autoImportMap(header);
  $('importMapping').innerHTML=IMPORT_FIELDS.map(([key,label])=>'<div><label for="map_'+key+'">'+esc(label)+(['ref','name'].includes(key)?' *':'')+'</label><select id="map_'+key+'"><option value="-1">Non importé</option>'+importHeaders.map((v,i)=>'<option value="'+i+'"'+(map[key]===i?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></div>').join('');
- $('importMapping').querySelectorAll('select').forEach(el=>el.onchange=renderImportPreview);$('importConfig').hidden=false;renderImportPreview();
+ if(account?.role!=='admin'){$('map_purchase').value='-1';$('map_purchase').disabled=true;}$('importMapping').querySelectorAll('select').forEach(el=>el.onchange=renderImportPreview);$('importConfig').hidden=false;renderImportPreview();
 }
 function resetImport(){importToken++;importRows=[];importHeaders=[];importBook=null;$('importConfig').hidden=true;$('importSheetWrap').hidden=true;$('importConfirm').disabled=true;$('importInfo').textContent='';$('importFile').value='';$('importChoose').disabled=false;$('importExample').disabled=false}
 function readImportSheet(){
@@ -1015,6 +1015,136 @@ $('makerImportConfirm').onclick=async()=>{
  try{const result=await sendCommand({type:'manufacturer-import',entries});resetMakerImport();$('makerImportStatus').textContent='Import réussi : '+result.created+' ajoutée(s), '+result.updated+' actualisée(s), '+result.unchanged+' inchangée(s). Total : '+result.total+'.';void loadMakerResults()}
  catch(e){$('makerImportStatus').textContent='Import non confirmé : '+e.message}
 };
+
+/* STOCK_REPORT_MODEL_START — read-only snapshot, exact cents. */
+function stockReportData(parts,filter={},priced=false){
+ const key=v=>String(v??'').trim().toLocaleLowerCase('fr');
+ const field=(p,k)=>String(p[k]??'').trim();
+ const matches=(p,k,v)=>!v||(v==='missing:'?!field(p,k):v==='value:'+field(p,k));
+ const sort=['brand','ref','name','location','supplier'].includes(filter.sort)?filter.sort:'brand';
+ const cmp=(a,b)=>String(a??'').localeCompare(String(b??''),'fr-BE',{numeric:true,sensitivity:'base'});
+ const result=parts.filter(p=>
+  matches(p,'brand',filter.brand)&&matches(p,'location',filter.location)&&matches(p,'supplier',filter.supplier)&&
+  (filter.scope==='all'||(filter.scope==='low'?p.stock<=p.min:filter.scope==='out'?p.stock===0:p.stock>0)))
+ .slice().sort((a,b)=>cmp(a[sort],b[sort])||cmp(a.brand,b.brand)||cmp(a.ref,b.ref)||cmp(a.name,b.name)||cmp(a.id,b.id))
+ .map(p=>{
+  const r={ref:String(p.ref),name:String(p.name),brand:field(p,'brand'),location:field(p,'location'),supplier:field(p,'supplier'),stock:p.stock,min:p.min};
+  if(priced){r.price=typeof p.purchase==='number'&&Number.isFinite(p.purchase)&&p.purchase>=0?p.purchase:null;r.cents=r.price===null?null:BigInt(Math.round(r.price*100))*BigInt(r.stock)}
+  return r;
+ });
+ function summarize(rows){
+  const s={lines:rows.length,units:0n,low:0,missing:0,missingUnits:0n,cents:0n};
+  for(const r of rows){s.units+=BigInt(r.stock);if(r.stock<=r.min)s.low++;if(priced){if(r.cents===null){if(r.stock>0){s.missing++;s.missingUnits+=BigInt(r.stock)}}else s.cents+=r.cents}}
+  return s;
+ }
+ const brands=new Map();
+ for(const r of result){const k=key(r.brand);if(!brands.has(k))brands.set(k,{label:r.brand||'Marque non renseignée',rows:[]});brands.get(k).rows.push(r)}
+ return {rows:result,summary:summarize(result),brands:[...brands.values()].map(g=>({label:g.label,...summarize(g.rows)})).sort((a,b)=>cmp(a.label,b.label)),priced};
+}
+function stockReportHeaders(priced){return ['Marque','Référence','Désignation','Emplacement','Fournisseur','Stock','Seuil',...(priced?['Achat unitaire HTVA (EUR)','Valeur HTVA connue (EUR)']:[])]}
+function stockReportInteger(v){if(v>999999999999999n)throw Error('Quantité trop grande pour un export Excel exact. Réduisez le périmètre.');return Number(v)}
+function stockReportEuro(v){if(v>999999999999999n)throw Error('Montant trop grand pour un export Excel exact. Réduisez le périmètre.');return Number(v)/100}
+function stockReportWorkbook(XLSX,report,meta){
+ const {rows,summary,brands,priced}=report;
+ const book=XLSX.utils.book_new();
+ const table=[stockReportHeaders(priced),...rows.map(r=>[r.brand,r.ref,r.name,r.location,r.supplier,r.stock,r.min,...(priced?[r.price,r.cents===null?null:stockReportEuro(r.cents)]:[])])];
+ const ws=XLSX.utils.aoa_to_sheet(table);
+ ws['!cols']=[{wch:18},{wch:20},{wch:44},{wch:20},{wch:24},{wch:10},{wch:10},...(priced?[{wch:24},{wch:26}]:[])];
+ ws['!autofilter']={ref:'A1:'+(priced?'I':'G')+table.length};
+ if(priced)for(let n=2;n<=table.length;n++)for(const c of ['H','I'])if(ws[c+n])ws[c+n].z='#,##0.00';
+ const sums=[['État du stock — instantané',meta.at],['Révision serveur',meta.revision],['Périmètre',meta.label],['Références',summary.lines],['Pièces en stock',stockReportInteger(summary.units)],['Références à commander',summary.low]];
+ if(priced)sums.push(['Valeur connue HTVA (EUR)',stockReportEuro(summary.cents)],['Références en stock sans prix',summary.missing],['Pièces en stock sans prix',stockReportInteger(summary.missingUnits)],['Note','Valeur partielle si un prix manque. Les prix saisis ne constituent pas une valorisation comptable FIFO/CMP.']);
+ sums.push(['Source','Stock enregistré — aucun comptage ni mouvement créé.']);
+ const ss=XLSX.utils.aoa_to_sheet(sums);ss['!cols']=[{wch:43},{wch:110}];if(priced)ss.B7.z='#,##0.00';
+ const groupRows=[['Marque','Références','Pièces en stock','À commander',...(priced?['Valeur connue HTVA (EUR)','Références sans prix en stock','Pièces sans prix en stock']:[])]];
+ for(const g of brands)groupRows.push([g.label,g.lines,stockReportInteger(g.units),g.low,...(priced?[stockReportEuro(g.cents),g.missing,stockReportInteger(g.missingUnits)]:[])]);
+ const gs=XLSX.utils.aoa_to_sheet(groupRows);gs['!cols']=[{wch:28},{wch:15},{wch:18},{wch:15},...(priced?[{wch:27},{wch:30},{wch:26}]:[])];if(priced)for(let n=2;n<=groupRows.length;n++)gs['E'+n].z='#,##0.00';
+ XLSX.utils.book_append_sheet(book,ss,'Synthèse');XLSX.utils.book_append_sheet(book,ws,'État du stock');XLSX.utils.book_append_sheet(book,gs,'Totaux marques');return book;
+}
+/* STOCK_REPORT_MODEL_END */
+
+let stockReportSnapshot=null,stockReportEpoch=0,stockReportBusy=false,stockReportView=null,stockReportMeta=null;
+const reportInputs=['stockReportScope','stockReportBrand','stockReportLocation','stockReportSupplier','stockReportSort','stockReportPrices'];
+function stockReportClearPrint(){$('stockReportPrint').hidden=true;$('stockReportPrint').replaceChildren()}
+function stockReportOptions(id,parts,key,label){
+ const select=$(id),old=select.value;
+ const values=[...new Set(parts.map(p=>String(p[key]??'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr-BE',{numeric:true,sensitivity:'base'}));
+ const options=[['',label],['missing:','Non renseigné'],...values.map(v=>['value:'+v,v])];
+ if(old&&!options.some(o=>o[0]===old))options.push([old,old.slice(6)+' (absent du stock actuel)']);
+ select.replaceChildren(...options.map(([value,name])=>{const el=document.createElement('option');el.value=value;el.textContent=name;return el}));select.value=old||'';
+}
+function stockReportButtons(){
+ $('stockReportRefresh').disabled=stockReportBusy;
+ $('stockReportPrintBtn').disabled=stockReportBusy||!stockReportView?.rows.length;
+ $('stockReportXlsx').disabled=stockReportBusy||!stockReportView?.rows.length;
+ reportInputs.forEach(id=>$(id).disabled=stockReportBusy||(id==='stockReportPrices'&&account?.role!=='admin'));
+}
+function stockReportRender(){
+ stockReportClearPrint();stockReportView=null;stockReportMeta=null;
+ if(!account||!stockReportSnapshot){stockReportButtons();return}
+ const filter={scope:$('stockReportScope').value,brand:$('stockReportBrand').value,location:$('stockReportLocation').value,supplier:$('stockReportSupplier').value,sort:$('stockReportSort').value};
+ const priced=account.role==='admin'&&$('stockReportPrices').checked;
+ stockReportView=stockReportData(stockReportSnapshot.state.parts,filter,priced);
+ const selected=id=>$(id).selectedOptions[0]?.textContent??'';
+ stockReportMeta={at:new Date(stockReportSnapshot.at).toLocaleString('fr-BE',{timeZone:'Europe/Brussels'}),revision:stockReportSnapshot.revision,label:[selected('stockReportScope'),selected('stockReportBrand'),selected('stockReportLocation'),selected('stockReportSupplier'),'Tri : '+selected('stockReportSort')].join(' · ')};
+ const s=stockReportView.summary;
+ $('stockReportSummary').textContent=s.lines+' référence(s) · '+s.units.toLocaleString('fr-BE')+' pièce(s) · '+s.low+' à commander'+(priced?' · Valeur connue : '+Orders.money(s.cents)+' HTVA'+(s.missing?' — valeur incomplète : '+s.missing+' référence(s) en stock sans prix ('+s.missingUnits.toLocaleString('fr-BE')+' pièce(s))':''):'');
+ $('stockReportStatus').textContent='Instantané serveur du '+stockReportMeta.at+' (révision '+stockReportMeta.revision+'). '+(!s.lines?'Aucune pièce pour ces filtres.':'Aucun inventaire ni mouvement créé.');
+ stockReportButtons();
+}
+async function stockReportRefresh(){
+ if(!account||stockReportBusy||!$('stockReportDialog').open)return;
+ const token=++stockReportEpoch,epoch=authEpoch,active=()=>token===stockReportEpoch&&epoch===authEpoch&&!!account&&$('stockReportDialog').open;
+ stockReportBusy=true;stockReportSnapshot=null;stockReportView=null;stockReportMeta=null;stockReportClearPrint();$('stockReportSummary').textContent='';$('stockReportStatus').textContent='Lecture du stock sur le serveur…';stockReportButtons();
+ try{
+  const snapshot=await requestApi('stock');if(!active())return;
+  if(!Number.isSafeInteger(snapshot.revision)||snapshot.revision<0)throw Error('Révision serveur invalide.');
+  const state=validate(snapshot.state);stockReportSnapshot={state,revision:snapshot.revision,at:new Date().toISOString()};
+  stockReportOptions('stockReportBrand',state.parts,'brand','Toutes les marques');
+  stockReportOptions('stockReportLocation',state.parts,'location','Tous les emplacements');
+  stockReportOptions('stockReportSupplier',state.parts,'supplier','Tous les fournisseurs');
+  stockReportRender();
+ }catch(e){if(!active())return;if(e.status===401)lockApp('Session expirée.');else $('stockReportStatus').textContent='Lecture impossible : '+e.message+'. Actualisez avant de produire un état.'}
+ finally{if(active()){stockReportBusy=false;stockReportButtons()}}
+}
+function openStockReport(){
+ if(!account||openDialogs()||writing||refreshing)return;
+ stockReportSnapshot=null;stockReportView=null;stockReportMeta=null;stockReportBusy=false;
+ $('stockReportScope').value='positive';$('stockReportSort').value='brand';
+ for(const id of ['stockReportBrand','stockReportLocation','stockReportSupplier'])$(id).replaceChildren(new Option('Tous',''));
+ $('stockReportPriceWrap').hidden=account.role!=='admin';$('stockReportPrices').checked=false;
+ $('stockReportDialog').showModal();void stockReportRefresh();
+}
+function stockReportPrint(){
+ if(!account||stockReportBusy||!$('stockReportDialog').open||!stockReportView?.rows.length)return;
+ const {rows,summary:s,brands,priced}=stockReportView,m=stockReportMeta;
+ if(priced&&account.role!=='admin')return;
+ const td=(value,cls='')=>'<td'+(cls?' class="'+cls+'"':'')+'>'+esc(value)+'</td>';
+ const table='<table><thead><tr>'+stockReportHeaders(priced).map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+[td(r.brand||'—'),td(r.ref),td(r.name),td(r.location||'—'),td(r.supplier||'—'),td(r.stock,'num'),td(r.min,'num'),...(priced?[td(r.price===null?'Non renseigné':Orders.money(BigInt(Math.round(r.price*100))),'num'),td(r.cents===null?'—':Orders.money(r.cents),'num')]:[])].join('')+'</tr>').join('')+'</tbody></table>';
+ const groups='<h2>Totaux par marque</h2><table><thead><tr><th>Marque</th><th>Références</th><th>Pièces</th><th>À commander</th>'+(priced?'<th>Valeur connue HTVA</th><th>Références sans prix en stock</th>':'')+'</tr></thead><tbody>'+brands.map(g=>'<tr>'+[td(g.label),td(g.lines,'num'),td(g.units.toLocaleString('fr-BE'),'num'),td(g.low,'num'),...(priced?[td(Orders.money(g.cents),'num'),td(g.missing,'num')]:[])].join('')+'</tr>').join('')+'</tbody></table>';
+ const total='<p class="stock-report-total">'+esc(s.lines+' référence(s) · '+s.units.toLocaleString('fr-BE')+' pièce(s) · '+s.low+' à commander'+(priced?' · Valeur connue HTVA : '+Orders.money(s.cents):''))+'</p>'+(priced?'<p>'+esc(s.missing?'Valeur incomplète : '+s.missing+' référence(s) en stock sans prix, '+s.missingUnits.toLocaleString('fr-BE')+' pièce(s) non valorisée(s).':'Toutes les pièces en stock de cette sélection ont un prix renseigné.')+'</p><p>Valorisation indicative au prix d’achat saisi, hors TVA ; ne remplace pas une valorisation comptable.</p>':'');
+ const print=$('stockReportPrint');print.innerHTML='<h1>Pièces Stock — État du stock</h1><p>'+esc(m.at+' · Révision '+m.revision)+'</p><p>'+esc(m.label)+'</p>'+total+table+groups+'<p>Instantané des quantités enregistrées. Aucun inventaire physique ni mouvement de stock créé.</p>';print.hidden=false;
+ window.print();
+}
+async function stockReportExport(){
+ if(!account||stockReportBusy||!$('stockReportDialog').open||!stockReportView?.rows.length)return;
+ const token=stockReportEpoch,epoch=authEpoch,view=stockReportView,meta=stockReportMeta,active=()=>token===stockReportEpoch&&epoch===authEpoch&&!!account&&$('stockReportDialog').open;
+ if(view.priced&&account.role!=='admin')return;
+ stockReportBusy=true;stockReportButtons();$('stockReportStatus').textContent='Préparation Excel de l’instantané…';
+ try{
+  await loadExcelImport();if(!active())return;
+  const book=stockReportWorkbook(window.XLSX,view,meta),bytes=window.XLSX.write(book,{bookType:'xlsx',type:'array',compression:true});
+  if(!active())return;
+  download('etat-du-stock-'+day()+'.xlsx',bytes,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');$('stockReportStatus').textContent='Excel prêt — instantané du '+meta.at+'. Aucun mouvement créé.';
+ }catch(e){if(active())$('stockReportStatus').textContent=e.message||'Export Excel impossible.'}
+ finally{if(active()){stockReportBusy=false;stockReportButtons()}}
+}
+$('stockReportOpen').onclick=openStockReport;
+$('stockReportRefresh').onclick=stockReportRefresh;
+$('stockReportPrintBtn').onclick=stockReportPrint;
+$('stockReportXlsx').onclick=stockReportExport;
+for(const id of reportInputs)$(id).onchange=stockReportRender;
+$('stockReportDialog').addEventListener('close',()=>{stockReportEpoch++;stockReportBusy=false;stockReportSnapshot=null;stockReportView=null;stockReportMeta=null;stockReportClearPrint();$('stockReportSummary').textContent='';$('stockReportStatus').textContent='';$('stockReportPrices').checked=false;stockReportButtons()});
 
 render();
 void bootShared();
