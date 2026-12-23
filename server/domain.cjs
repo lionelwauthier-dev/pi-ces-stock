@@ -1,6 +1,7 @@
 'use strict';
 const {validTarget}=require('./web/orders.js');
 const Makers=require('./web/manufacturers.js');
+const Locations=require('./locations.cjs');
 class StockError extends Error{constructor(message,status=400){super(message);this.status=status}}
 const fail=(m,s=400)=>{throw new StockError(m,s)};
 const norm=s=>String(s??'').trim().toLowerCase();
@@ -63,17 +64,32 @@ function validateInventories(state){
  }
 }
 
+function locationCall(fn){
+ try{return fn()}catch(e){if(e instanceof Locations.LocationError)fail(e.message,e.status);throw e}
+}
+function validateLocations(state){return locationCall(()=>Locations.validate(state))}
+function manualLocation(state,old,value){
+ if(old===value)return value;
+ if(/^pieces-stock:1:/i.test(value))fail('Scannez l’étiquette dans le champ Emplacement.');
+ const id=value.toUpperCase();
+ if(Locations.isId(id))value=locationCall(()=>Locations.requireKnown(state,id));
+ locationCall(()=>Locations.checkManual(state,old,value));
+ return value;
+}
 function apply(state,cmd,actor,ctx){
  if(!actor||!['admin','collaborator'].includes(actor.role)||!actor.id||!actor.name)fail('Authentification requise.',401);
- if(!cmd||typeof cmd!=='object'||Array.isArray(cmd)||!['create','edit','move','count','delete','import','manufacturer-import',...inventoryTypes].includes(cmd.type))fail('Opération inconnue.');
- if(['delete','manufacturer-import','inventory-open','inventory-reopen','inventory-close','inventory-stop'].includes(cmd.type)&&actor.role!=='admin')fail('Réservé à un administrateur.',403);
+ if(!cmd||typeof cmd!=='object'||Array.isArray(cmd)||!['create','edit','move','count','delete','import','manufacturer-import','location-create','location-assign',...inventoryTypes].includes(cmd.type))fail('Opération inconnue.');
+ if(['delete','manufacturer-import','location-create','inventory-open','inventory-reopen','inventory-close','inventory-stop'].includes(cmd.type)&&actor.role!=='admin')fail('Réservé à un administrateur.',403);
+ validateLocations(state);
  const next=JSON.parse(JSON.stringify(state)),now=ctx.now(),stamp=now.toISOString(),date=ctx.day?ctx.day(now):brusselsDay(now);
  function movement(p,delta,note,who=''){
   if(delta)next.moves.push({id:ctx.id(),partId:p.id,ref:p.ref,name:p.name,delta,date,who,note,created:stamp,actorId:actor.id,actorName:actor.name});
  }
  function create(raw,note='Stock initial'){
   const p={...fields(raw,null,actor),id:ctx.id(),stock:qty(raw.stock??0,'Stock initial')};
-  unique(p,next.parts);next.parts.push(p);movement(p,p.stock,note);return p;
+  p.location=manualLocation(next,'',p.location);
+  unique(p,next.parts);next.parts.push(p);movement(p,p.stock,note);
+  Locations.record(next,p,'',p.location,actor,stamp);return p;
  }
  const current=activeInventory(next),person=()=>({actorId:actor.id,actorName:actor.name,at:stamp});
  function requireInventory(){
@@ -86,7 +102,9 @@ function apply(state,cmd,actor,ctx){
   s.entries.push(row);return row;
  }
  let result;
- if(cmd.type==='manufacturer-import'){
+ if(cmd.type==='location-create'){
+  result=locationCall(()=>Locations.create(next,cmd.location,actor));
+ }else if(cmd.type==='manufacturer-import'){
   let merged;try{merged=Makers.merge(next.manufacturers??[],cmd.entries)}catch(e){fail(e.message)}
   next.manufacturers=merged.entries;result=merged.summary;
  }else if(cmd.type==='inventory-open'){
@@ -127,7 +145,12 @@ function apply(state,cmd,actor,ctx){
   const i=next.parts.findIndex(p=>p.id===cmd.partId);if(i<0)fail('Pièce introuvable.',404);const p=next.parts[i];
   if(cmd.type==='edit'){
    if(!cmd.part||Object.hasOwn(cmd.part,'stock')||Object.hasOwn(cmd.part,'id'))fail('Le stock ne peut être modifié dans la fiche.');
-   result={...p,...fields(cmd.part,p,actor)};unique(result,next.parts);next.parts[i]=result;
+   result={...p,...fields(cmd.part,p,actor)};
+   result.location=manualLocation(next,p.location,result.location);
+   unique(result,next.parts);next.parts[i]=result;
+   Locations.record(next,result,p.location,result.location,actor,stamp);
+  }else if(cmd.type==='location-assign'){
+   result=locationCall(()=>Locations.assign(next,p,cmd,actor,stamp));
   }else if(cmd.type==='delete'){
    if(p.stock!==0)fail('Le stock doit être à zéro avant suppression.',409);next.parts.splice(i,1);result={deleted:p.id};
   }else{
@@ -136,11 +159,16 @@ function apply(state,cmd,actor,ctx){
    else{if(qty(cmd.expectedStock,'Stock attendu')!==before)fail('Le stock a changé. Recomptez la pièce.',409);delta=qty(cmd.actual,'Comptage réel')-before}
    const after=before+delta;if(after<0||after>MAX)fail('Stock résultant invalide.',409);
    const note=text(cmd.note??'','Note',500),who=text(cmd.who??'','Tiers',200);
+   if(Object.hasOwn(cmd,'location')){
+    if(cmd.type!=='move'||delta<=0)fail('Un emplacement de rangement ne peut être indiqué que pour une entrée.');
+    locationCall(()=>Locations.receive(next,p,cmd,actor,stamp));
+   }
    p.stock=after;movement(p,delta,cmd.type==='count'?'Inventaire : '+before+' → '+after+(note?' — '+note:''):note,who);
-   result={partId:p.id,before,after,delta};
+   result={partId:p.id,before,after,delta,...(Object.hasOwn(cmd,'location')?{location:p.location}:{})};
   }
  }
  validateInventories(next);
+ validateLocations(next);
  return {state:next,result,audit:{type:cmd.type,actorId:actor.id,actorName:actor.name,at:stamp,result}};
 }
-module.exports={StockError,empty,apply,brusselsDay,validateInventories};
+module.exports={StockError,empty,apply,brusselsDay,validateInventories,validateLocations};
