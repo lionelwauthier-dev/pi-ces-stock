@@ -505,3 +505,26 @@ test('prix d’achat : droits HTTP, conservation après modification par collèg
   assert.equal(snapshot(db).revision,2);assert.equal((await get(a)).purchase,25.13);
  }finally{await new Promise(resolve=>server.close(resolve));db.close()}
 });
+
+
+test('emplacements v2.10 : réception atomique, droits, transfert confirmé et préservation du stock',()=>{
+ const db=openDb(':memory:');try{
+ const c=change(db,0,{type:'create',part:{...part,stock:0}},col),id=c.result.id;
+ assert.throws(()=>change(db,1,{type:'location-create',location:'A-01-01'},col),e=>e.status===403);
+ change(db,1,{type:'location-create',location:'A-01-01'},admin);
+ change(db,2,{type:'location-create',location:'A-01-02'},admin);
+ assert.throws(()=>change(db,3,{type:'location-create',location:'A-01-01'},admin),/existe/);
+ assert.throws(()=>change(db,3,{type:'move',partId:id,delta:4,location:'B-01-01',expectedLocation:''},col),/non créé/);
+ assert.equal(snapshot(db).revision,3);
+ change(db,3,{type:'move',partId:id,delta:4,location:'A-01-01',expectedLocation:''},col);
+ const before=snapshot(db);assert.equal(before.state.parts[0].location,'A-01-01');assert.equal(before.state.parts[0].stock,4);
+ assert.throws(()=>change(db,4,{type:'move',partId:id,delta:1,location:'A-01-02',expectedLocation:'A-01-01'},col),/déjà en stock/);
+ assert.throws(()=>change(db,4,{type:'location-assign',partId:id,location:'A-01-02',expectedLocation:'A-01-01'},col),/Confirmez/);
+ assert.deepEqual(snapshot(db),before);
+ change(db,4,{type:'location-assign',partId:id,location:'A-01-02',expectedLocation:'A-01-01',confirmTransfer:true},col);
+ const after=snapshot(db);assert.equal(after.state.parts[0].stock,4);assert.equal(after.state.parts[0].location,'A-01-02');
+ assert.deepEqual(after.state.moves,before.state.moves);
+ assert.equal(after.state.locationHistory.length,2);assert.equal(after.state.locationHistory[1].actorName,col.name);
+ assert.throws(()=>change(db,4,{type:'move',partId:id,delta:1},col),e=>e.status===409);
+ }finally{db.close()}
+});
