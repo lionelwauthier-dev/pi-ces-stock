@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {DatabaseSync}=require('node:sqlite');
-const {StockError,validateInventories}=require('./domain.cjs');
+const {StockError,validateInventories,validateLocations}=require('./domain.cjs');
 const {validTarget}=require('./web/orders.js');
 const Makers=require('./web/manufacturers.js');
 const NAME=/^(?:daily-\d{4}-\d{2}-\d{2}|monthly-\d{4}-\d{2}|(?:manual|safety)-\d{8}T\d{9}Z-[a-f0-9]{12})\.sqlite$/;
@@ -40,6 +40,7 @@ function verifyDb(db){
  }
  if(d.parts.some(p=>ids.get(p.id)!==p.stock))error('Quantités incohérentes dans la sauvegarde.');
  validateInventories(d);
+ validateLocations(d);
  if(Object.hasOwn(d,'manufacturers'))try{Makers.check(d.manufacturers)}catch(e){error('Catalogue constructeur invalide : '+e.message)}
  let admins=0;
  for(const u of db.prepare('SELECT id,login,name,role,active,salt,password FROM users').iterate()){
@@ -62,7 +63,7 @@ function migrateFresh(db,file,digest){
   db.exec('BEGIN IMMEDIATE');
   try{
    const r=db.prepare('SELECT revision,payload FROM stock WHERE id=1').get(),state=JSON.parse(r.payload);
-   if(r.revision!==0||state.parts.length||state.moves.length||(state.manufacturers??[]).length||db.prepare('SELECT count(*) AS n FROM users').get().n||db.prepare('SELECT count(*) AS n FROM audit').get().n)error('Migration refusée : la base de destination doit être entièrement vierge.',409);
+   if(r.revision!==0||state.parts.length||state.moves.length||(state.manufacturers??[]).length||(state.locations??[]).length||(state.locationHistory??[]).length||db.prepare('SELECT count(*) AS n FROM users').get().n||db.prepare('SELECT count(*) AS n FROM audit').get().n)error('Migration refusée : la base de destination doit être entièrement vierge.',409);
    db.prepare('UPDATE stock SET revision=?,payload=? WHERE id=1').run(data.revision,data.payload);
    const iu=db.prepare('INSERT INTO users(id,login,name,role,salt,password,active) VALUES(?,?,?,?,?,?,?)');
    for(const u of source.prepare('SELECT id,login,name,role,salt,password,active FROM users').iterate())iu.run(u.id,u.login,u.name,u.role,u.salt,u.password,u.active);
