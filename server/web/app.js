@@ -1202,7 +1202,7 @@ function renderLocations(){
   row.append(info,locButton('Voir / étiquette',()=>showLocation(loc)));return row;
  });
  $('locList').replaceChildren(...(rows.length?rows:[locNode('p',ids.length?'Aucun emplacement correspondant.':'Aucun emplacement créé.','note')]));
- if(!ids.includes(selectedLocation)){selectedLocation='';$('locDetails').hidden=true;$('locParts').replaceChildren();$('locHistory').replaceChildren();return}
+ if(!ids.includes(selectedLocation)){if(selectedLocation)clearLocationLabelPreview();selectedLocation='';$('locDetails').hidden=true;$('locParts').replaceChildren();$('locHistory').replaceChildren();return}
  const summary=locationCount(db.parts,selectedLocation);
  $('locDetails').hidden=false;$('locDetailTitle').textContent='Emplacement '+selectedLocation;
  $('locDetailSummary').textContent=summary.refs+' référence(s) · '+summary.units+' pièce(s) en stock';
@@ -1216,7 +1216,7 @@ function renderLocations(){
 }
 function showLocation(loc){
  if(!locationsList().includes(loc))return;
- selectedLocation=loc;$('locCode').hidden=true;$('locCode').textContent='';$('locLabelStatus').textContent='';setTab('locations');$('locDetails').scrollIntoView?.({block:'nearest'});
+ selectedLocation=loc;$('locCode').hidden=true;$('locCode').textContent='';$('locLabelStatus').textContent='';setTab('locations');$('locDetails').scrollIntoView?.({block:'nearest'});void refreshLocationLabelPreview();
 }
 for(const k of ['locShelf','locLevel','locPosition'])$(k).oninput=updateLocationPreview;
 $('locSearch').oninput=renderLocations;
@@ -1419,14 +1419,34 @@ function buildLocationLabel(loc,format,makeQR,newCanvas){
  return {xml:clabelFormattedXml(loc,preview,layout),key:dims.key,layout};
 }
 /* CLABEL_FORMAT_MODEL_END */
+let locPreviewRevision=0;
+function clearLocationLabelPreview(){
+ locPreviewRevision++;$('locLabelPreviewWrap').hidden=true;$('locLabelCanvas').hidden=true;$('locLabelPreviewNote').textContent='';
+}
+async function refreshLocationLabelPreview(){
+ const seq=++locPreviewRevision,loc=selectedLocation,epoch=authEpoch;
+ const wrap=$('locLabelPreviewWrap'),canvas=$('locLabelCanvas'),note=$('locLabelPreviewNote');
+ canvas.hidden=true;
+ if(!account||!locationsList().includes(loc)){clearLocationLabelPreview();return;}
+ wrap.hidden=false;note.textContent='Chargement de l’aperçu…';
+ const current=()=>seq===locPreviewRevision&&epoch===authEpoch&&!!account&&selectedLocation===loc;
+ try{
+  const format=locationLabelDimensions($('locLabelFormat').value,$('locLabelWidth').value,$('locLabelHeight').value);
+  await loadQR();if(!current())return;
+  buildLocationLabel(loc,format,window.qrcode,()=>canvas);
+  if(!current())return;
+  note.textContent=format.width+' × '+format.height+' mm — '+loc;canvas.hidden=false;
+ }catch(e){if(current()){canvas.hidden=true;note.textContent=e.message||'Aperçu indisponible.'}}
+}
 function resetLocationLabelFormat(){
+ clearLocationLabelPreview();
  $('locLabelFormat').value='50x30';$('locLabelWidth').value='50';$('locLabelHeight').value='60';
  $('locLabelCustom').hidden=true;$('locLabelStatus').textContent='';
 }
 $('locLabelFormat').onchange=()=>{
- $('locLabelCustom').hidden=$('locLabelFormat').value!=='custom';$('locLabelStatus').textContent='';
+ $('locLabelCustom').hidden=$('locLabelFormat').value!=='custom';$('locLabelStatus').textContent='';void refreshLocationLabelPreview();
 };
-for(const k of ['locLabelWidth','locLabelHeight'])$(k).oninput=()=>{$('locLabelStatus').textContent=''};
+for(const k of ['locLabelWidth','locLabelHeight'])$(k).oninput=()=>{$('locLabelStatus').textContent='';void refreshLocationLabelPreview()};
 
 async function downloadLocationLabel(){
  if(!account||!locationsList().includes(selectedLocation)||locationLabelBusy)return;
