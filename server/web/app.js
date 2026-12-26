@@ -1185,7 +1185,7 @@ function locationOptions(select,placeholder,value=''){
 }
 function resetLocationsUI(){
  selectedLocation='';assignPartId=null;assignExpected='';locationLabelBusy=false;
- $('locationCreateForm').reset();$('locationAssignForm').reset();$('locSearch').value='';$('locationStatus').textContent='';$('locCode').hidden=true;$('locCode').textContent='';$('locPreview').textContent='—';$('locDownload').disabled=false;
+ $('locationCreateForm').reset();$('locationAssignForm').reset();$('locSearch').value='';$('locationStatus').textContent='';$('locCode').hidden=true;$('locCode').textContent='';$('locPreview').textContent='—';$('locDownload').disabled=false;resetLocationLabelFormat();
 }
 function updateLocationPreview(){
  try{$('locPreview').textContent=locationIdentifier($('locShelf').value,$('locLevel').value,$('locPosition').value)}
@@ -1216,7 +1216,7 @@ function renderLocations(){
 }
 function showLocation(loc){
  if(!locationsList().includes(loc))return;
- selectedLocation=loc;$('locCode').hidden=true;$('locCode').textContent='';setTab('locations');$('locDetails').scrollIntoView?.({block:'nearest'});
+ selectedLocation=loc;$('locCode').hidden=true;$('locCode').textContent='';$('locLabelStatus').textContent='';setTab('locations');$('locDetails').scrollIntoView?.({block:'nearest'});
 }
 for(const k of ['locShelf','locLevel','locPosition'])$(k).oninput=updateLocationPreview;
 $('locSearch').oninput=renderLocations;
@@ -1307,19 +1307,129 @@ function clabelLocationPreview(loc,makeQR,newCanvas){
  ctx.fillText(loc,724,294);font(7,false);ctx.fillText('PIÈCES STOCK',724,469);
  return {preview:canvas.toDataURL('image/png').split(',')[1],fontsize:size};
 }
+
+/* CLABEL_FORMAT_MODEL_START */
+const CLABEL_FORMATS=Object.freeze(['50x30','50x40','40x60','50x60','50x80','50x100']);
+function locationLabelDimensions(format,width,height){
+ let w,h;
+ if(format==='custom'){
+  if(!/^\d{2,3}$/.test(String(width).trim())||!/^\d{2,3}$/.test(String(height).trim()))throw Error('Indiquez des dimensions entières en millimètres.');
+  w=Number(width);h=Number(height);
+ }else{
+  if(!CLABEL_FORMATS.includes(format))throw Error('Choisissez un format d’étiquette.');
+  [w,h]=format.split('x').map(Number);
+ }
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<40||w>50||h<30||h>120)throw Error('Dimensions admises pour ce modèle : largeur 40 à 50 mm, longueur 30 à 120 mm.');
+ return {width:w,height:h,key:w+'x'+h};
+}
+function clabelLayout(loc,format,count,measure){
+ if(!LOCATION_FORMAT.test(loc)||!Number.isInteger(count)||count<21||count>177)throw Error('Étiquette ou QR invalide.');
+ const {width:w,height:h}=locationLabelDimensions('custom',format.width,format.height);
+ const area=Math.min(48,w-2),left=(w-area)/2;
+ const text=(value,maxWidth,maxFont,bold,z)=>{
+  let size=maxFont;
+  while(size>=6&&measure(value,size,bold)>maxWidth-1.2)size--;
+  if(size<6)throw Error('Texte trop long pour ce format.');
+  return {value,w:maxWidth,h:size*7.196686/17,fs:size,bold,z};
+ };
+ const qr=(limit)=>{
+  const dots=Math.floor(limit*8/(count+8));
+  if(dots<3)throw Error('Le QR serait trop petit pour une lecture fiable.');
+  const density=dots/8,outer=(count+8)*density,body=count*density;
+  return {w:body,h:body,density,outer,quiet:4*density,z:4};
+ };
+ let header,identifier,footer,code;
+ if(h<=45){
+  const zone=Math.min(area*.50,h-4),textWidth=area-zone-1;
+  code=qr(zone);
+  code.l=left+(zone-code.outer)/2+code.quiet;code.t=(h-code.outer)/2+code.quiet;
+  header=text('EMPLACEMENT',textWidth,10,true,1);
+  identifier=text(loc,textWidth,22,true,2);
+  footer=text('PIÈCES STOCK',textWidth,9,false,3);
+  const stack=[header,identifier,footer],total=stack.reduce((sum,o)=>sum+o.h,0);
+  const gap=Math.min(3,(h-4-total)/2);if(gap<0)throw Error('Hauteur insuffisante.');
+  let y=(h-total-2*gap)/2;
+  for(const o of stack){o.l=left+zone+1;o.t=y;y+=o.h+gap}
+ }else{
+  header=text('EMPLACEMENT',area,12,true,1);
+  identifier=text(loc,area,28,true,2);
+  footer=text('PIÈCES STOCK',area,10,false,3);
+  const total=header.h+identifier.h+footer.h,gap=1.5;
+  code=qr(Math.min(area,h-4-total-3*gap));
+  let y=(h-total-code.outer-3*gap)/2;
+  for(const o of [header,identifier]){o.l=left;o.t=y;y+=o.h+gap}
+  code.l=(w-code.outer)/2+code.quiet;code.t=y+code.quiet;
+  footer.l=left;footer.t=y+code.outer+gap;
+ }
+ const objects=[header,identifier,footer,code];
+ for(const o of objects)if(o.l<0||o.t<0||o.l+o.w>w+1e-8||o.t+o.h>h+1e-8)throw Error('Un objet dépasse les dimensions de l’étiquette.');
+ return {width:w,height:h,objects};
+}
+function clabelFormattedXml(loc,preview,layout){
+ // Keep the validated native object structure; only change the paper and geometry.
+ let xml=clabelNativeXml(loc,preview,17),n=0;
+ const attr=(s,key,val)=>{
+  const re=new RegExp('\\b'+key+'="[^"]*"');
+  if(!re.test(s))throw Error('Attribut Clabel absent : '+key);
+  return s.replace(re,key+'="'+val+'"');
+ };
+ const mm=v=>Number(v).toFixed(6);
+ xml=xml.replace(/<paper\b[^>]*>/,s=>attr(attr(s,'w',layout.width),'h',layout.height));
+ xml=xml.replace(/<drawobj\b[^>]*>/g,s=>{
+  const o=layout.objects[n++];if(!o)throw Error('Objet Clabel inattendu.');
+  for(const k of ['w','h','l','t'])s=attr(s,k,mm(o[k]));
+  if(o.z===4)s=attr(s,'density',mm(o.density));else s=attr(s,'fontsize',o.fs);
+  return s;
+ });
+ if(n!==4)throw Error('Modèle Clabel incomplet.');
+ return xml;
+}
+function buildLocationLabel(loc,format,makeQR,newCanvas){
+ const dims=locationLabelDimensions('custom',format.width,format.height);
+ if(!LOCATION_FORMAT.test(loc))throw Error('Identifiant invalide.');
+ if(dims.key==='50x30'){
+  const {preview,fontsize}=clabelLocationPreview(loc,makeQR,newCanvas);
+  return {xml:clabelNativeXml(loc,preview,fontsize),key:dims.key};
+ }
+ const canvas=newCanvas(),scale=16;
+ canvas.width=dims.width*scale;canvas.height=dims.height*scale;
+ const ctx=canvas.getContext('2d');if(!ctx)throw Error('Aperçu indisponible.');
+ const font=(size,bold)=>{ctx.font=(bold?'bold ':'')+(size*scale*25.4/72)+'px Arial, sans-serif'};
+ const qr=makeQR(0,'Q');qr.addData(LOCATION_QR_PREFIX+loc);qr.make();
+ const count=qr.getModuleCount(),layout=clabelLayout(loc,dims,count,(value,size,bold)=>{font(size,bold);return ctx.measureText(value).width/scale});
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000';ctx.textAlign='center';ctx.textBaseline='middle';
+ for(const o of layout.objects){
+  if(o.z!==4){font(o.fs,o.bold);ctx.fillText(o.value,(o.l+o.w/2)*scale,(o.t+o.h/2)*scale);continue}
+  const cell=Math.round(o.density*scale),x=Math.round(o.l*scale),y=Math.round(o.t*scale);
+  for(let r=0;r<count;r++)for(let c=0;c<count;c++)if(qr.isDark(r,c))ctx.fillRect(x+c*cell,y+r*cell,cell,cell);
+ }
+ const preview=canvas.toDataURL('image/png').split(',')[1];
+ return {xml:clabelFormattedXml(loc,preview,layout),key:dims.key,layout};
+}
+/* CLABEL_FORMAT_MODEL_END */
+function resetLocationLabelFormat(){
+ $('locLabelFormat').value='50x30';$('locLabelWidth').value='50';$('locLabelHeight').value='60';
+ $('locLabelCustom').hidden=true;$('locLabelStatus').textContent='';
+}
+$('locLabelFormat').onchange=()=>{
+ $('locLabelCustom').hidden=$('locLabelFormat').value!=='custom';$('locLabelStatus').textContent='';
+};
+for(const k of ['locLabelWidth','locLabelHeight'])$(k).oninput=()=>{$('locLabelStatus').textContent=''};
+
 async function downloadLocationLabel(){
  if(!account||!locationsList().includes(selectedLocation)||locationLabelBusy)return;
  const loc=selectedLocation,epoch=authEpoch;locationLabelBusy=true;$('locDownload').disabled=true;
  try{
+  const format=locationLabelDimensions($('locLabelFormat').value,$('locLabelWidth').value,$('locLabelHeight').value);
   await loadQR();if(epoch!==authEpoch||!account||selectedLocation!==loc)return;
-  const {preview,fontsize}=clabelLocationPreview(loc,window.qrcode,()=>document.createElement('canvas'));
-  const xml=clabelNativeXml(loc,preview,fontsize);
-  download('Emplacement-'+loc+'-50x30.ddl',xml,'application/xml;charset=utf-8');
-  $('locationStatus').textContent='Étiquette '+loc+' téléchargée. Ouvrez-la dans Clabel Trade.';
- }catch(e){if(epoch===authEpoch&&account)$('locationStatus').textContent=e.message}
+  const {xml,key}=buildLocationLabel(loc,format,window.qrcode,()=>document.createElement('canvas'));
+  download('Emplacement-'+loc+'-'+key+'.ddl',xml,'application/xml;charset=utf-8');
+  $('locLabelStatus').textContent='Étiquette '+loc+' ('+format.width+' × '+format.height+' mm) téléchargée. Ouvrez-la dans Clabel Trade.';
+ }catch(e){if(epoch===authEpoch&&account)$('locLabelStatus').textContent=e.message}
  finally{if(epoch===authEpoch){locationLabelBusy=false;$('locDownload').disabled=false}}
 }
 /* CLABEL_LOCATION_END */
 
+resetLocationLabelFormat();
 render();
 void bootShared();
