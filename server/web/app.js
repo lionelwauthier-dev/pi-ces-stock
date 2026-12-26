@@ -1330,7 +1330,19 @@ function clabelLayout(loc,format,count,measure){
   let size=maxFont;
   while(size>=6&&measure(value,size,bold)>maxWidth-1.2)size--;
   if(size<6)throw Error('Texte trop long pour ce format.');
-  return {value,w:maxWidth,h:size*7.196686/17,fs:size,bold,z};
+  const inkWidth=measure(value,size,bold);
+  if(!Number.isFinite(inkWidth)||inkWidth<=0)throw Error('Mesure du texte indisponible.');
+  return {value,w:maxWidth,h:size*7.196686/17,fs:size,bold,z,inkWidth};
+ };
+ // Clabel Trade draws the native text at its left origin. Center its measured
+ // text rather than relying on an undocumented alignment attribute.
+ const centerText=(o,zoneLeft,y)=>{
+  const zoneWidth=o.w;
+  o.centerX=zoneLeft+zoneWidth/2;
+  o.l=o.centerX-o.inkWidth/2;
+  o.t=y;
+  // Retain spare width to the right for the native font renderer.
+  o.w=zoneLeft+zoneWidth-o.l;
  };
  const qr=(limit)=>{
   const dots=Math.floor(limit*8/(count+8));
@@ -1349,7 +1361,7 @@ function clabelLayout(loc,format,count,measure){
   const stack=[header,identifier,footer],total=stack.reduce((sum,o)=>sum+o.h,0);
   const gap=Math.min(3,(h-4-total)/2);if(gap<0)throw Error('Hauteur insuffisante.');
   let y=(h-total-2*gap)/2;
-  for(const o of stack){o.l=left+zone+1;o.t=y;y+=o.h+gap}
+  for(const o of stack){centerText(o,left+zone+1,y);y+=o.h+gap}
  }else{
   header=text('EMPLACEMENT',area,12,true,1);
   identifier=text(loc,area,28,true,2);
@@ -1357,9 +1369,9 @@ function clabelLayout(loc,format,count,measure){
   const total=header.h+identifier.h+footer.h,gap=1.5;
   code=qr(Math.min(area,h-4-total-3*gap));
   let y=(h-total-code.outer-3*gap)/2;
-  for(const o of [header,identifier]){o.l=left;o.t=y;y+=o.h+gap}
+  for(const o of [header,identifier]){centerText(o,left,y);y+=o.h+gap}
   code.l=(w-code.outer)/2+code.quiet;code.t=y+code.quiet;
-  footer.l=left;footer.t=y+code.outer+gap;
+  centerText(footer,left,y+code.outer+gap);
  }
  const objects=[header,identifier,footer,code];
  for(const o of objects)if(o.l<0||o.t<0||o.l+o.w>w+1e-8||o.t+o.h>h+1e-8)throw Error('Un objet dépasse les dimensions de l’étiquette.');
@@ -1399,7 +1411,7 @@ function buildLocationLabel(loc,format,makeQR,newCanvas){
  const count=qr.getModuleCount(),layout=clabelLayout(loc,dims,count,(value,size,bold)=>{font(size,bold);return ctx.measureText(value).width/scale});
  ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000';ctx.textAlign='center';ctx.textBaseline='middle';
  for(const o of layout.objects){
-  if(o.z!==4){font(o.fs,o.bold);ctx.fillText(o.value,(o.l+o.w/2)*scale,(o.t+o.h/2)*scale);continue}
+  if(o.z!==4){font(o.fs,o.bold);ctx.fillText(o.value,o.centerX*scale,(o.t+o.h/2)*scale);continue}
   const cell=Math.round(o.density*scale),x=Math.round(o.l*scale),y=Math.round(o.t*scale);
   for(let r=0;r<count;r++)for(let c=0;c<count;c++)if(qr.isDark(r,c))ctx.fillRect(x+c*cell,y+r*cell,cell,cell);
  }
