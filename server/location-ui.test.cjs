@@ -48,8 +48,14 @@ async function exercise(files, modules){
  let n=0;const eq=(a,b,label)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(label+" : "+JSON.stringify([a,b]));n++};
  const submit=id=>el[id].emit("submit");
  await ui.connectAccount(actor);eq(ui.getRevision(),2,"initial revision");
+ eq(el.locLabelFormat.value,"50x30","validated default label size");
+ el.locLabelFormat.value="50x80";el.locLabelFormat.onchange();eq(el.locLabelCustom.hidden,true,"preset dimensions hidden");
+ el.locLabelFormat.value="custom";el.locLabelFormat.onchange();eq(el.locLabelCustom.hidden,false,"custom dimensions shown");
+ el.locLabelWidth.value="47";el.locLabelHeight.value="73";el.locLabelWidth.oninput();eq(el.locLabelStatus.textContent,"","clear old format status");
+ el.locLabelFormat.value="50x60";el.locLabelFormat.onchange();eq(el.locLabelCustom.hidden,true,"preset selected again");
  el.locShelf.value="a";el.locLevel.value="1";el.locPosition.value="1";await submit("locationCreateForm");eq(state.locations,["A-01-01"],"create 1");eq(ui.getSelected(),"A-01-01","selection");eq(el.locPosition.value,"2","increment");
  await submit("locationCreateForm");eq(state.locations,["A-01-01","A-01-02"],"create 2");
+ eq(el.locLabelFormat.value,"50x60","selected format retained when changing locations");
  const beforeDuplicate=rev;el.locPosition.value="1";await submit("locationCreateForm");eq(rev,beforeDuplicate,"duplicate no write");eq(el.locationStatus.textContent.includes("existe"),true,"duplicate message");
  ui.openScan("lookup");await ui.handleCode("123456");eq(el.foundDialog.open,true,"scan part");eq(el.foundName.textContent,"Bougie","part found");
  el.foundIn.onclick();eq(el.movementDialog.open,true,"entry dialog");
@@ -65,4 +71,65 @@ async function exercise(files, modules){
  eq(state.moves.reduce((s,m)=>s+m.delta,0),4,"stock ledger");eq(state.locationHistory.length,3,"audit");
  return {passed:n,requests:requests.map(r=>r.type),state:{locations:state.locations,parts:state.parts.map(p=>({ref:p.ref,stock:p.stock,location:p.location})),moves:state.moves.length,history:state.locationHistory.length,revision:rev}};
 }
-test('v2.10 : parcours emplacements avec interface et transport simulés',async()=>{const r=await exercise(['web/app.js','web/index.html'].map(p=>fs.readFileSync(path.join(__dirname,p),'utf8')),{D:require('./domain.cjs'),orders:require('./web/orders.js'),makers:require('./web/manufacturers.js')});assert.equal(r.passed,31);});
+test('v2.10 : parcours emplacements avec interface et transport simulés',async()=>{const r=await exercise(['web/app.js','web/index.html'].map(p=>fs.readFileSync(path.join(__dirname,p),'utf8')),{D:require('./domain.cjs'),orders:require('./web/orders.js'),makers:require('./web/manufacturers.js')});assert.equal(r.passed,37);});
+
+function checkLabelFormats(M,makeQR,decode){
+ let passed=0;
+ const eq=(actual,expected,msg)=>{if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error(msg+": "+JSON.stringify([actual,expected]));passed++};
+ const ok=(v,msg)=>{if(!v)throw Error(msg);passed++};
+ const rejects=(fn,msg)=>{try{fn()}catch{passed++;return}throw Error("Expected rejection: "+msg)};
+ function canvasFactory(){
+  return {width:0,height:0,pixels:null,getContext(){const c=this;
+   c.pixels=decode?new Uint8ClampedArray(c.width*c.height*4):null;
+   return {fillStyle:'#fff',font:'10px Arial',fillRect(x,y,w,h){
+    if(!c.pixels)return;
+    const shade=this.fillStyle==='#000'?0:255;
+    for(let r=Math.max(0,Math.floor(y));r<Math.min(c.height,Math.ceil(y+h));r++)for(let col=Math.max(0,Math.floor(x));col<Math.min(c.width,Math.ceil(x+w));col++){
+     const i=(r*c.width+col)*4;c.pixels[i]=c.pixels[i+1]=c.pixels[i+2]=shade;c.pixels[i+3]=255;
+    }
+   },measureText(v){return {width:String(v).length*Number(this.font.match(/([\d.]+)px/)[1])*.64}},fillText(){}};
+  },toDataURL(){return 'data:image/png;base64,iVBORw0KGgoAAA='}};
+ }
+ const formats=M.CLABEL_FORMATS.map(k=>M.locationLabelDimensions(k));
+ for(const [w,h] of [[40,30],[40,46],[50,120],[47,73]])formats.push(M.locationLabelDimensions('custom',w,h));
+ for(const [w,h] of [[51,80],[39,60],[50,121],[50,29],[50.5,60],['',60]])rejects(()=>M.locationLabelDimensions('custom',w,h),'dimensions '+w+'x'+h);
+ rejects(()=>M.locationLabelDimensions('80x50'),'unsupported format');
+ rejects(()=>M.buildLocationLabel('A-"01-01',formats[0],makeQR,canvasFactory),'malformed identifier');
+ for(const d of formats)for(const loc of ['A-01-01','ZZZ-999-999']){
+  const canvas=canvasFactory(),result=M.buildLocationLabel(loc,d,makeQR,()=>canvas),xml=result.xml,label=d.key+' '+loc;
+  eq(result.key,d.key,label+' filename format');
+  ok(xml.includes('value="PIECES-STOCK:1:LOC:'+loc+'"'),label+' QR payload');
+  ok(xml.includes('value="'+loc+'"'),label+' visible identifier');
+  const paper=xml.match(/<paper\b[^>]*>/)[0];
+  ok(paper.includes('w="'+d.width+'"')&&paper.includes('h="'+d.height+'"'),label+' paper size');
+  const objects=[...xml.matchAll(/<drawobj\b[^>]*>/g)].map(m=>m[0]);
+  eq(objects.length,4,label+' native objects');
+  eq(objects.map(o=>o.match(/\bitemtype="([^"]+)"/)[1]),['5','5','5','8'],label+' editable text and QR');
+  ok(objects[3].includes('barcodetype="QR_CODE"'),label+' native QR');
+  if(d.key==='50x30'){
+   const old=M.clabelLocationPreview(loc,makeQR,canvasFactory);
+   eq(xml,M.clabelNativeXml(loc,old.preview,old.fontsize),label+' unchanged standard');
+  }else{
+   const {objects}=result.layout,qr=objects[3],epsilon=1e-7;
+   eq(objects.map(o=>o.z),[1,2,3,4],label+' object order');
+   for(const o of objects)ok(o.l>=0&&o.t>=0&&o.l+o.w<=d.width+epsilon&&o.t+o.h<=d.height+epsilon,label+' object inside paper');
+   ok(qr.density>=.375&&qr.quiet===4*qr.density,label+' module size and quiet zone');
+   ok(qr.l-qr.quiet>=-epsilon&&qr.t-qr.quiet>=-epsilon&&qr.l+qr.w+qr.quiet<=d.width+epsilon&&qr.t+qr.h+qr.quiet<=d.height+epsilon,label+' quiet zone inside paper');
+   for(const o of objects.slice(0,3))ok(o.l+o.w<=qr.l-qr.quiet+epsilon||o.l>=qr.l+qr.w+qr.quiet-epsilon||o.t+o.h<=qr.t-qr.quiet+epsilon||o.t>=qr.t+qr.h+qr.quiet-epsilon,label+' text outside QR quiet zone');
+  }
+  if(decode){
+   const scanned=decode(canvas.pixels,canvas.width,canvas.height);
+   eq(scanned?.data,'PIECES-STOCK:1:LOC:'+loc,label+' QR decoded');
+  }
+ }
+ return passed;
+}
+
+test('v2.11 : formats Clabel natifs et QR décodables avec les bibliothèques locales',()=>{
+ const js=fs.readFileSync(path.join(__dirname,'web/app.js'),'utf8');
+ const start=js.indexOf('const LOCATION_QR_PREFIX='),prefixEnd=js.indexOf('function locationIdentifier');
+ const nativeStart=js.indexOf('function clabelNativeXml'),modelEnd=js.indexOf('/* CLABEL_FORMAT_MODEL_END */');
+ assert.ok(start>=0&&prefixEnd>start&&nativeStart>prefixEnd&&modelEnd>nativeStart);
+ const model=new Function(js.slice(start,prefixEnd)+js.slice(nativeStart,modelEnd)+'\nreturn {locationLabelDimensions,clabelLayout,clabelNativeXml,clabelLocationPreview,buildLocationLabel,CLABEL_FORMATS}')();
+ assert.equal(checkLabelFormats(model,require('./vendor/qrcode.js'),require('./vendor/jsQR.js')),350);
+});
