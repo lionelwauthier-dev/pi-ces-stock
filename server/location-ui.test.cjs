@@ -20,6 +20,8 @@ async function exercise(files, modules){
   showModal(){if(this.open)throw Error("Dialog already open: "+this.id);this.open=true}
   close(){if(this.open){this.open=false;for(const f of this.handlers.close??[])f({target:this})}}
   reset(){for(const e of forms[this.id]??[]){e.value=e.defaultValue;e.checked=false}}
+  getContext(){if(this.tagName!=="CANVAS")return null;return {font:"10px Arial",fillRect(){},fillText(){},measureText(v){return {width:String(v).length*Number(this.font.match(/([\d.]+)px/)[1])*.64}}}}
+  toDataURL(){return "data:image/png;base64,iVBORw0KGgoAAA="}
   scrollIntoView(){} focus(){} querySelector(){return null} querySelectorAll(){return []}
  }
  let form=null;
@@ -41,7 +43,7 @@ async function exercise(files, modules){
   }catch(e){status=e.status??500;data={error:e.message}}
   return {ok:status===200,status,json:async()=>data};
  };
- const env={PiecesOrders:orders,PiecesManufacturers:makers,crypto:{randomUUID:()=>ctx.id()}};
+ const env={PiecesOrders:orders,PiecesManufacturers:makers,crypto:{randomUUID:()=>ctx.id()},qrcode:()=>({addData(v){this.data=v},make(){},getModuleCount(){return 29},isDark(r,c){return (r+c)%2===0}})};
  const js=app.replace(/\nrender\(\);\nvoid bootShared\(\);\s*$/,"\nreturn {connectAccount,openScan,handleCode,openMove,openPart,openLocationAssign,showLocation,render,getState:()=>db,getSelected:()=>selectedLocation,getRevision:()=>revision,setTab};");
  const boot=new Function("globalThis","window","document","Option","fetch","setInterval","setTimeout","clearTimeout","AbortController","cancelAnimationFrame","performance",js);
  const ui=boot(env,env,doc,Opt,fakeFetch,()=>0,()=>0,()=>{},class{constructor(){this.signal={}}abort(){}},()=>{}, {now:()=>1000});
@@ -56,6 +58,31 @@ async function exercise(files, modules){
  el.locShelf.value="a";el.locLevel.value="1";el.locPosition.value="1";await submit("locationCreateForm");eq(state.locations,["A-01-01"],"create 1");eq(ui.getSelected(),"A-01-01","selection");eq(el.locPosition.value,"2","increment");
  await submit("locationCreateForm");eq(state.locations,["A-01-01","A-01-02"],"create 2");
  eq(el.locLabelFormat.value,"50x60","selected format retained when changing locations");
+ await Promise.resolve();
+ eq(el.locLabelPreviewWrap.hidden,false,"preview automatically shown");
+ eq(el.locLabelCanvas.hidden,false,"label drawn");
+ eq([el.locLabelCanvas.width,el.locLabelCanvas.height],[800,960],"preview dimensions 50x60");
+ eq(el.locLabelPreviewNote.textContent,"50 × 60 mm — A-01-02","preview current location");
+ const previewRev=rev;
+ for(const [key,w,h] of [["50x30",1000,599],["50x40",800,640],["40x60",640,960],["50x60",800,960],["50x80",800,1280],["50x100",800,1600]]){
+  el.locLabelFormat.value=key;el.locLabelFormat.onchange();await Promise.resolve();
+  eq([el.locLabelCanvas.hidden,el.locLabelCanvas.width,el.locLabelCanvas.height],[false,w,h],"preview preset "+key);
+ }
+ el.locLabelFormat.value="custom";el.locLabelFormat.onchange();
+ el.locLabelWidth.value="47";el.locLabelHeight.value="73";el.locLabelHeight.oninput();await Promise.resolve();
+ eq([el.locLabelCanvas.hidden,el.locLabelCanvas.width,el.locLabelCanvas.height],[false,752,1168],"custom preview");
+ el.locLabelWidth.value="80";el.locLabelWidth.oninput();await Promise.resolve();
+ eq(el.locLabelCanvas.hidden,true,"invalid custom does not show obsolete preview");
+ eq(el.locLabelPreviewNote.textContent.includes("Dimensions admises"),true,"invalid custom message");
+ el.locLabelWidth.value="47";el.locLabelWidth.oninput();await Promise.resolve();
+ eq(el.locLabelCanvas.hidden,false,"preview recovered");
+ el.locLabelFormat.value="50x40";el.locLabelFormat.onchange();
+ el.locLabelFormat.value="50x80";el.locLabelFormat.onchange();
+ ui.showLocation("A-01-01");ui.showLocation("A-01-02");await Promise.resolve();
+ eq(el.locLabelPreviewNote.textContent,"50 × 80 mm — A-01-02","latest location and format win");
+ eq([el.locLabelCanvas.width,el.locLabelCanvas.height],[800,1280],"latest canvas dimensions");
+ eq(rev,previewRev,"preview never writes to stock");
+
  const beforeDuplicate=rev;el.locPosition.value="1";await submit("locationCreateForm");eq(rev,beforeDuplicate,"duplicate no write");eq(el.locationStatus.textContent.includes("existe"),true,"duplicate message");
  ui.openScan("lookup");await ui.handleCode("123456");eq(el.foundDialog.open,true,"scan part");eq(el.foundName.textContent,"Bougie","part found");
  el.foundIn.onclick();eq(el.movementDialog.open,true,"entry dialog");
@@ -71,7 +98,7 @@ async function exercise(files, modules){
  eq(state.moves.reduce((s,m)=>s+m.delta,0),4,"stock ledger");eq(state.locationHistory.length,3,"audit");
  return {passed:n,requests:requests.map(r=>r.type),state:{locations:state.locations,parts:state.parts.map(p=>({ref:p.ref,stock:p.stock,location:p.location})),moves:state.moves.length,history:state.locationHistory.length,revision:rev}};
 }
-test('v2.10 : parcours emplacements avec interface et transport simulés',async()=>{const r=await exercise(['web/app.js','web/index.html'].map(p=>fs.readFileSync(path.join(__dirname,p),'utf8')),{D:require('./domain.cjs'),orders:require('./web/orders.js'),makers:require('./web/manufacturers.js')});assert.equal(r.passed,37);});
+test('v2.10 : parcours emplacements avec interface et transport simulés',async()=>{const r=await exercise(['web/app.js','web/index.html'].map(p=>fs.readFileSync(path.join(__dirname,p),'utf8')),{D:require('./domain.cjs'),orders:require('./web/orders.js'),makers:require('./web/manufacturers.js')});assert.equal(r.passed,54);});
 
 function checkLabelFormats(M,makeQR,decode){
  let passed=0;
@@ -112,6 +139,11 @@ function checkLabelFormats(M,makeQR,decode){
   }else{
    const {objects}=result.layout,qr=objects[3],epsilon=1e-7;
    eq(objects.map(o=>o.z),[1,2,3,4],label+' object order');
+   const area=Math.min(48,d.width-2),left=(d.width-area)/2,zone=Math.min(area*.50,d.height-4);
+   const center=d.height<=45?left+zone+1+(area-zone-1)/2:d.width/2;
+   ok(objects.slice(0,3).every(o=>Math.abs(o.centerX-center)<epsilon&&Math.abs(o.l+o.inkWidth/2-center)<epsilon&&o.inkWidth<=o.w),label+' centered native text');
+   const native=[...xml.matchAll(/<drawobj\b[^>]*>/g)].map(m=>m[0]);
+   ok(objects.slice(0,3).every((o,i)=>Math.abs(Number(native[i].match(/\bl="([^"]+)"/)[1])+o.inkWidth/2-center)<1e-6),label+' native XML centered origins');
    for(const o of objects)ok(o.l>=0&&o.t>=0&&o.l+o.w<=d.width+epsilon&&o.t+o.h<=d.height+epsilon,label+' object inside paper');
    ok(qr.density>=.375&&qr.quiet===4*qr.density,label+' module size and quiet zone');
    ok(qr.l-qr.quiet>=-epsilon&&qr.t-qr.quiet>=-epsilon&&qr.l+qr.w+qr.quiet<=d.width+epsilon&&qr.t+qr.h+qr.quiet<=d.height+epsilon,label+' quiet zone inside paper');
@@ -131,5 +163,5 @@ test('v2.11 : formats Clabel natifs et QR décodables avec les bibliothèques lo
  const nativeStart=js.indexOf('function clabelNativeXml'),modelEnd=js.indexOf('/* CLABEL_FORMAT_MODEL_END */');
  assert.ok(start>=0&&prefixEnd>start&&nativeStart>prefixEnd&&modelEnd>nativeStart);
  const model=new Function(js.slice(start,prefixEnd)+js.slice(nativeStart,modelEnd)+'\nreturn {locationLabelDimensions,clabelLayout,clabelNativeXml,clabelLocationPreview,buildLocationLabel,CLABEL_FORMATS}')();
- assert.equal(checkLabelFormats(model,require('./vendor/qrcode.js'),require('./vendor/jsQR.js')),350);
+ assert.equal(checkLabelFormats(model,require('./vendor/qrcode.js'),require('./vendor/jsQR.js')),386);
 });
